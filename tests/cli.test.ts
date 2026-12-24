@@ -1,0 +1,139 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { devNull, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+const bin = fileURLToPath(new URL('../dist/cli.mjs', import.meta.url));
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+env.GIT_CONFIG_GLOBAL = devNull;
+env.GIT_CONFIG_NOSYSTEM = '1';
+
+let cwd: string;
+
+function git(...args: string[]) {
+  return execFileSync('git', args, { cwd, env, encoding: 'utf8' });
+}
+
+function write(path: string, content: string | number) {
+  mkdirSync(dirname(join(cwd, path)), { recursive: true });
+  writeFileSync(join(cwd, path), typeof content === 'number' ? 'x\n'.repeat(content) : content);
+}
+
+function run(args = ['check', '--staged'], root = cwd) {
+  const result = spawnSync(process.execPath, [bin, ...args], { cwd: root, env, encoding: 'utf8' });
+  if (result.error) throw result.error;
+  return { status: result.status, output: result.stdout + result.stderr };
+}
+
+beforeEach(() => {
+  cwd = mkdtempSync(join(tmpdir(), 'rulekite-test-'));
+});
+
+afterEach(() => {
+  rmSync(cwd, { recursive: true, force: true });
+});
+
+it('prints help and reports invalid usage and Git errors', () => {
+  expect(run(['--help'])).toMatchObject({ status: 0, output: expect.stringContaining('--staged') });
+  expect(run(['check'])).toMatchObject({ status: 2, output: expect.stringContaining('Usage:') });
+  expect(run()).toMatchObject({ status: 2, output: expect.stringContaining('Git index') });
+});
+
+describe('check --staged', () => {
+  beforeEach(() => {
+    git('init', '-q');
+    git('config', 'user.name', 'Test Author');
+    git('config', 'user.email', 'test@example.invalid');
+  });
+
+  it('passes an empty index and applies the limit per file', () => {
+    expect(run().status).toBe(0);
+    write('a.ts', 500);
+    write('b.tsx', 500);
+    git('add', '.');
+    expect(run()).toMatchObject({ status: 0, output: expect.stringContaining('2 staged') });
+  });
+
+  it('reads only staged content and preserves both the index and working tree', () => {
+    write('src/example file.tsx', 500);
+    git('add', '.');
+    write('src/example file.tsx', 501);
+    expect(run().status).toBe(0);
+    git('add', '.');
+    write('src/example file.tsx', 499);
+    const before = git('ls-files', '--stage');
+    const result = run(undefined, join(cwd, 'src'));
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('"src/example file.tsx": 501 lines (+1)');
+    expect(git('ls-files', '--stage')).toBe(before);
+    expect(readFileSync(join(cwd, 'src/example file.tsx'), 'utf8')).toBe('x\n'.repeat(499));
+  });
+
+  it('reports all violations across batches and escapes control characters in paths', () => {
+    for (let i = 0; i < 65; i++) write('file' + i + '.ts', i);
+    write('a\tfile.ts', 628);
+    write('z\nname.scss', 501);
+    git('add', '.');
+    const result = run();
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('RK001');
+    expect(result.output).toContain('"a\\tfile.ts": 628 lines (+128)');
+    expect(result.output).toContain('"z\\nname.scss": 501 lines (+1)');
+  });
+
+  it('blocks an existing oversized file even after a reduction, ignoring untouched files', () => {
+    write('old.ts', 800);
+    write('other.ts', 900);
+    git('add', '.');
+    git('commit', '-qm', 'Initial files');
+    write('old.ts', 750);
+    git('add', '.');
+    const result = run();
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('750 lines');
+    expect(result.output).not.toContain('other.ts');
+  });
+
+  it('checks the destination of a rename and ignores deletions and symlinks', () => {
+    write('deleted.ts', 600);
+    write('old.txt', 550);
+    git('add', '.');
+    git('commit', '-qm', 'Initial files');
+    git('rm', '-q', 'deleted.ts');
+    git('mv', 'old.txt', 'new.ts');
+    symlinkSync('new.ts', join(cwd, 'link.ts'));
+    git('add', '.');
+    const result = run();
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('new.ts');
+    expect(result.output).not.toContain('deleted.ts');
+    git('mv', 'new.ts', 'new.txt');
+    expect(run()).toMatchObject({ status: 0, output: expect.stringContaining('0 staged') });
+  });
+
+  it('uses the staged root manifest and built-in exclusions together', () => {
+    write('src/legacy/old.ts', 701);
+    write('src/main.ts', 600);
+    write('client.ts', '// @generated\n' + 'x\n'.repeat(600));
+    write('vendor/library.js', 750);
+    write('package.json', '{"rulekite":{"exclude":["src/legacy/**","src/main.ts"]}}');
+    git('add', '.');
+    write('package.json', '{}');
+    expect(run(undefined, join(cwd, 'src'))).toMatchObject({
+      status: 0, output: expect.stringContaining('0 staged'),
+    });
+    git('add', 'package.json');
+    write('package.json', '{"rulekite":{"exclude":["src/**"]}}');
+    expect(run().status).toBe(1);
+  });
+
+  it.each(['{', '{"rulekite":{"exclude":false}}', '{"rulekite":{"limit":999}}'])(
+    'fails on invalid staged configuration: %s', config => {
+      write('package.json', config);
+      git('add', '.');
+      expect(run().status).toBe(2);
+    },
+  );
+});

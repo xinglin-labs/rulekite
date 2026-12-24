@@ -1,0 +1,70 @@
+import { execFileSync } from 'node:child_process';
+
+interface Entry {
+  path: string;
+  oid: string;
+}
+
+function git(args: string[], input?: string): Buffer {
+  try {
+    return execFileSync('git', args, {
+      input,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      maxBuffer: 128 * 1024 * 1024,
+      env: { ...process.env, LC_ALL: 'C', GIT_NO_REPLACE_OBJECTS: '1' },
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error('Could not read the Git index. ' + message.trim());
+  }
+}
+
+export function stagedManifest(): string {
+  const entry = git([
+    'ls-files', '--stage', '--full-name', '-z', '--', ':(top,literal)package.json',
+  ]).toString();
+  if (!entry) return '{}';
+  const match = /^100(?:644|755) ([a-f0-9]+) 0\tpackage\.json\0$/.exec(entry);
+  if (!match) throw new Error('Expected a regular, resolved package.json in the Git index.');
+  return git(['cat-file', 'blob', match[1]!]).toString('utf8');
+}
+
+export function stagedFiles(): Entry[] {
+  // Disabling rename detection turns a rename into a deletion and an addition.
+  // The addition carries the destination path and its complete staged content.
+  const raw = git([
+    'diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff',
+    '--no-relative', '--diff-filter=AMT', '-z', '--',
+  ]);
+  const fields = new TextDecoder('utf-8', { fatal: true }).decode(raw).split('\0');
+  const entries: Entry[] = [];
+  for (let i = 0; i < fields.length - 1; i += 2) {
+    const [, mode, , oid] = fields[i]!.split(' ');
+    const path = fields[i + 1];
+    if (!mode || !oid || !path) throw new Error('Unexpected git diff output.');
+    if (mode === '100644' || mode === '100755') entries.push({ path, oid });
+  }
+  return entries;
+}
+
+export function* readBlobs(entries: Entry[]) {
+  // Use object IDs so paths with spaces, colons or newlines stay out of the protocol.
+  for (let start = 0; start < entries.length; start += 64) {
+    const batch = entries.slice(start, start + 64);
+    const input = batch.map(entry => entry.oid).join('\n') + '\n';
+    const data = git(['cat-file', '--batch'], input);
+    let offset = 0;
+    for (const entry of batch) {
+      const end = data.indexOf(10, offset);
+      const [oid, type, length] = data.toString('ascii', offset, end).split(' ');
+      const size = Number(length);
+      const next = end + 1 + size;
+      if (end < 0 || oid !== entry.oid || type !== 'blob' ||
+          !Number.isSafeInteger(size) || size < 0 || data[next] !== 10) {
+        throw new Error('Cannot read staged blob for ' + JSON.stringify(entry.path));
+      }
+      yield { path: entry.path, source: data.subarray(end + 1, next) };
+      offset = next + 1;
+    }
+  }
+}

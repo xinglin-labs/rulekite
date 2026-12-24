@@ -1,0 +1,26 @@
+import { describe, expect, it } from 'vitest';
+import { checkFile, countLines } from '../src/rules/max-file-lines.js';
+
+describe('RK001 physical lines', () => {
+  it.each([
+    ['', 0],
+    ['a', 1],
+    ['\n', 1],
+    ['\r\n', 1],
+    ['a\r\nb\nc\rd', 4],
+    ['a\n\n', 2],
+    ['x'.repeat(100_000), 1],
+    ['\n'.repeat(50) + '// comment\n'.repeat(80) + 'run();\n'.repeat(420), 550],
+  ] as const)('counts physical lines in case %#', (source, expected) => {
+    expect(countLines(Buffer.from(source))).toBe(expected);
+  });
+
+  it('allows 500 lines with or without the final terminator', () => {
+    for (const ending of ['', '\r\n', '\n']) {
+      const source = Buffer.from('a\n'.repeat(499) + 'b' + ending);
+      expect(checkFile('app.ts', source)).toBeUndefined();
+      expect(checkFile('app.ts', Buffer.concat([source, Buffer.from(ending ? '\n' : '\n\n')])))
+        .toEqual({ path: 'app.ts', lines: 501 });
+    }
+  });
+});

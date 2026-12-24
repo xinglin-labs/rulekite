@@ -9,23 +9,13 @@ RuleKite RK001: exceeded the 500-line limit.
 Commit blocked. Split the listed files and stage the changes again.
 ```
 
-## Try the local package
+## Usage
 
-RuleKite is unpublished. Use Git, Node.js 22.18 or later and pnpm. From the RuleKite checkout, build a local tarball:
-
-```sh
-pnpm install --frozen-lockfile
-pnpm pack
-```
-
-In the consuming Git repository, install that tarball as a development dependency. Replace the example path with the actual path to the archive.
+With RuleKite installed as a development dependency, run the check in a Git repository using Node.js 22.18 or later:
 
 ```sh
-pnpm add -D /path/to/rulekite-0.1.0.tgz
 pnpm exec rulekite check --staged
 ```
-
-The local path must be accessible to anyone installing the project. For a shared trial, keep the archive at a shared relative path.
 
 ## Connect Lefthook
 

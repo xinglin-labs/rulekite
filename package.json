@@ -1,7 +1,6 @@
 {
   "name": "rulekite",
   "version": "0.1.0",
-  "private": true,
   "description": "Check staged source files against a 500-line limit before committing.",
   "license": "MIT",
   "author": "xing-lin (https://github.com/xing-lin)",

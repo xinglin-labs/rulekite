@@ -3,9 +3,29 @@
   "version": "0.1.0",
   "private": true,
   "description": "Check staged source files against a 500-line limit before committing.",
+  "license": "MIT",
+  "author": "xing-lin (https://github.com/xing-lin)",
+  "homepage": "https://github.com/rulekite/rulekite#readme",
+  "bugs": {
+    "url": "https://github.com/rulekite/rulekite/issues"
+  },
+  "keywords": [
+    "git-hooks",
+    "pre-commit",
+    "lefthook",
+    "staged-files",
+    "code-quality",
+    "line-count",
+    "typescript",
+    "cli"
+  ],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
   "type": "module",
   "bin": {
-    "rulekite": "./dist/cli.mjs"
+    "rulekite": "dist/cli.mjs"
   },
   "files": [
     "dist/cli.mjs"
@@ -22,7 +42,8 @@
     "build": "tsdown src/cli.ts --format esm --platform node --no-dts --clean",
     "typecheck": "tsc --noEmit",
     "test": "pnpm run build && vitest run",
-    "prepack": "pnpm run build"
+    "prepack": "pnpm run build",
+    "check:package": "node scripts/check-package.mjs"
   },
   "dependencies": {
     "picomatch": "4.0.7"

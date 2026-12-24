@@ -1,6 +1,9 @@
 # RuleKite
 
-RuleKite checks staged source files before a Git commit. Its first rule, **RK001**, sets a hard limit of **500 physical lines per file**.
+[![CI](https://github.com/rulekite/rulekite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rulekite/rulekite/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/rulekite/rulekite/blob/main/LICENSE)
+
+RuleKite blocks a commit if any staged source file exceeds **500 physical lines**. It checks the exact content Git will commit, even when you stage only part of a file.
 
 ```text
 RuleKite RK001: exceeded the 500-line limit.
@@ -39,7 +42,7 @@ Normal commits now run the check. RuleKite reads the Git index directly. No file
 
 On the very first commit in a new repository, Lefthook 2.3.3 can fail to stash partially staged changes before it runs any jobs. For that initial commit, stage only complete files. You can run `pnpm exec rulekite check --staged` directly to inspect the index at any time.
 
-## What counts
+## RK001 · What counts
 
 - Each added, modified or renamed regular file is checked at its staged destination. Unstaged edits, untouched files, deletions, symlinks and submodules are ignored.
 - Blank lines and comments count. LF, CRLF and CR are line endings. A final line ending closes the last line. An empty file has zero lines.
@@ -94,7 +97,12 @@ A nonzero result stops a normal commit through Lefthook. Local hooks can be bypa
 pnpm install --frozen-lockfile
 pnpm run typecheck
 pnpm test
+pnpm run check:package
 node dist/cli.mjs check --staged
 ```
 
 The test command builds the CLI and runs unit tests and Git integration tests in temporary repositories. Run `pnpm run build` to rebuild only the executable.
+
+## License
+
+[MIT](https://github.com/rulekite/rulekite/blob/main/LICENSE) © 2026 xing-lin

@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { devNull, tmpdir } from 'node:os';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { checkInit } from './check-init.mjs';
 
 const cwd = mkdtempSync(join(tmpdir(), 'rulekite-package-'));
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
@@ -28,7 +29,7 @@ try {
   });
   const [pkg] = JSON.parse(result);
   const files = pkg.files.map(file => file.path).sort();
-  assert.deepEqual(files, ['LICENSE', 'README.md', 'dist/cli.mjs', 'package.json']);
+  assert.deepEqual(files, ['LICENSE', 'README.md', 'dist/cli.mjs', 'dist/prepare.mjs', 'package.json']);
 
   writeFileSync(join(cwd, 'package.json'), '{"name":"package-test","private":true}\n');
   execFileSync('npm', [
@@ -47,6 +48,7 @@ try {
   checkStagedFile(500, 0, /1 staged file checked/);
   checkStagedFile(501, 1, /RK001[\s\S]*501 lines/);
   console.log('Verified ' + pkg.id + ' contents, installation and staged checks.');
+  checkInit(join(cwd, pkg.filename), pkg.version, env);
 } finally {
   rmSync(cwd, { recursive: true, force: true });
 }

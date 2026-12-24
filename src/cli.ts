@@ -1,26 +1,50 @@
 #!/usr/bin/env node
+import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
+import { init } from './init/index.js';
+import { setup } from './init/setup.js';
 import { createFilter, isGenerated, readExcludes } from './config.js';
 import { readBlobs, stagedFiles, stagedManifest } from './git.js';
 import { report } from './reporter.js';
 import { checkFile, type Violation } from './rules/max-file-lines.js';
 
-const usage = 'Usage: rulekite check --staged';
+const usage = [
+  'Usage: rulekite check --staged',
+  '       rulekite init [--dry-run]',
+  '       rulekite setup',
+].join('\n');
+const version: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
-function main(): number {
+async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
       staged: { type: 'boolean' },
+      'dry-run': { type: 'boolean' },
+      version: { type: 'boolean', short: 'v' },
       help: { type: 'boolean', short: 'h' },
     },
   });
+  if (values.version) {
+    console.log(version);
+    return 0;
+  }
   if (values.help) {
     console.log(usage);
     console.log('Check staged source files against the 500-line limit (RK001).');
+    console.log('Preview and confirm project changes with init. Use setup to reinstall the hook.');
     return 0;
   }
-  if (positionals.length !== 1 || positionals[0] !== 'check' || !values.staged) {
+  if (positionals.length !== 1) throw new Error(usage);
+  if (positionals[0] === 'init' && !values.staged) {
+    await init(version, !!values['dry-run']);
+    return 0;
+  }
+  if (positionals[0] === 'setup' && !values.staged && !values['dry-run']) {
+    setup();
+    return 0;
+  }
+  if (positionals[0] !== 'check' || !values.staged || values['dry-run']) {
     throw new Error(usage);
   }
 
@@ -38,7 +62,7 @@ function main(): number {
 }
 
 try {
-  process.exitCode = main();
+  process.exitCode = await main();
 } catch (error) {
   console.error('RuleKite: ' + (error instanceof Error ? error.message : String(error)));
   process.exitCode = 2;

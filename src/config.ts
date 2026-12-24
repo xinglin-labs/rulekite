@@ -11,14 +11,14 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-export function readExcludes(manifest: string): string[] {
+export function readExcludes(manifest: string, file = 'the staged package.json'): string[] {
   let pkg: unknown;
   try {
     pkg = JSON.parse(manifest);
   } catch {
-    throw new Error('Invalid JSON in the staged package.json.');
+    throw new Error('Invalid JSON in ' + file + '.');
   }
-  if (!isObject(pkg)) throw new Error('Expected an object in the staged package.json.');
+  if (!isObject(pkg)) throw new Error('Expected an object in ' + file + '.');
   const config = pkg.rulekite;
   if (config === undefined) return [];
   if (!isObject(config)) throw new Error('Expected rulekite to be an object in package.json.');

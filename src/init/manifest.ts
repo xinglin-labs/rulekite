@@ -1,0 +1,85 @@
+import { applyEdits, modify } from 'jsonc-parser';
+import { existsSync } from 'node:fs';
+import { readExcludes } from '../config.js';
+
+export const managers = {
+  pnpm: { lock: 'pnpm-lock.yaml', check: 'pnpm exec rulekite check --staged' },
+  npm: { lock: 'package-lock.json', check: 'npm exec --offline -- rulekite check --staged' },
+  yarn: { lock: 'yarn.lock', check: 'yarn rulekite check --staged' },
+};
+
+export type Manager = keyof typeof managers;
+
+function detectManager(declared: unknown): Manager {
+  const locks = (Object.keys(managers) as Manager[]).filter(name => existsSync(managers[name].lock));
+  const name = typeof declared === 'string' ? declared.split('@')[0] : undefined;
+  if (existsSync('bun.lock') || existsSync('bun.lockb') || existsSync('npm-shrinkwrap.json') ||
+      (declared !== undefined && (!name || !Object.hasOwn(managers, name)))) {
+    throw new Error('Unsupported package manager or lockfile. Use pnpm, npm or Yarn Classic.');
+  }
+  if (locks.length > 1 || (name && locks.length && name !== locks[0])) {
+    throw new Error('Conflicting package managers. Resolve the lockfiles and packageManager first.');
+  }
+  const manager = (name as Manager) || locks[0] ||
+    (process.env.npm_config_user_agent?.startsWith('npm/') ? 'npm' : 'pnpm');
+  if (manager === 'yarn' && (existsSync('.yarnrc.yml') || (name && !String(declared).startsWith('yarn@1.')))) {
+    throw new Error('Automatic setup supports Yarn Classic with node_modules only.');
+  }
+  return manager;
+}
+
+// A production-only install may omit both development binaries before prepare even starts.
+const prepare = 'node -e "if (require(\'fs\').existsSync(\'node_modules/rulekite\')) import(\'rulekite/setup\')"';
+
+function setField(text: string, path: string[], value: string) {
+  const indent = text.match(/\n([ \t]+)"/)?.[1] ?? '  ';
+  const formattingOptions = {
+    insertSpaces: !indent.includes('\t'),
+    tabSize: indent.length,
+    eol: text.includes('\r\n') ? '\r\n' : '\n',
+  };
+  return applyEdits(text, modify(text, path, value, { formattingOptions }));
+}
+
+export function updateManifest(source: string, version: string) {
+  readExcludes(source, 'package.json');
+  const pkg = JSON.parse(source);
+  const manager = detectManager(pkg.packageManager);
+  if (pkg.name === 'rulekite') throw new Error('Cannot add RuleKite as a dependency of itself.');
+  for (const field of ['devDependencies', 'dependencies', 'scripts']) {
+    const value = pkg[field];
+    if (value !== undefined && (typeof value !== 'object' || !value || Array.isArray(value))) {
+      throw new Error('Invalid ' + field + ' in package.json.');
+    }
+  }
+  const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+  const old = pkg.scripts?.prepare ?? '';
+  if (typeof old !== 'string') throw new Error('Expected scripts.prepare to be a string.');
+  if (deps.husky || existsSync('.husky') || /\bhusky\b/.test(old)) {
+    throw new Error('Husky detected. Keep Husky and add "' + managers[manager].check + '" to its pre-commit hook.');
+  }
+  if (pkg.husky || deps['simple-git-hooks'] || deps['@evilmartians/lefthook']) {
+    throw new Error('Another hook manager is configured. Add the staged check to it manually.');
+  }
+
+  let text = source;
+  if (!deps.rulekite || /^[~^]?0\.1\.\d+$/.test(deps.rulekite)) {
+    const section = pkg.dependencies?.rulekite ? 'dependencies' : 'devDependencies';
+    text = setField(text, [section, 'rulekite'], version);
+  }
+  if (!deps.lefthook) {
+    text = setField(text, ['devDependencies', 'lefthook'], '2.3.3');
+  }
+  const dependenciesChanged = text !== source;
+  const current = old.trim();
+  const suffix = [prepare, 'rulekite setup'].find(script =>
+    current === script || current.endsWith(' && ' + script));
+  const prefix = suffix ? current.slice(0, -suffix.length).replace(/\s*&&\s*$/, '') : current;
+  if (/[\r\n#]|[;&|\\]$|\brulekite\b|\blefthook\s+install\b/.test(prefix)) {
+    throw new Error('Cannot safely extend scripts.prepare. Review it and add rulekite setup manually.');
+  }
+  if (!suffix) {
+    text = setField(text, ['scripts', 'prepare'], current ? old + ' && ' + prepare : prepare);
+  }
+  return { text, manager, dependenciesChanged, packageManager: pkg.packageManager as string | undefined };
+}

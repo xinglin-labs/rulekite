@@ -72,7 +72,9 @@ describe('init preview and confirmation', () => {
   it('preserves the selected Lefthook version and upgrades the old CLI', () => {
     write('package.json', '{"devDependencies":{"lefthook":"2.3.1","rulekite":"0.1.0"}}\n');
     const result = run(['init', '--dry-run']);
-    expect(result.output).toContain('"rulekite": "0.2.0"');
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    expect(result.status).toBe(0);
+    expect(result.output).toContain('"rulekite": "' + version + '"');
     expect(result.output).not.toContain('2.3.3');
   });
 

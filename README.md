@@ -6,7 +6,7 @@
 RuleKite checks staged file length and capitalization in local asset paths. By default, it blocks commits when a file exceeds **500 physical lines** or a reference differs in case from its path in Git. It checks the exact content Git will commit, even when you stage only part of a file.
 
 ```text
-RuleKite RK001 (max-file-lines) [error]: exceeded the 500-line limit.
+RuleKite [error] max-file-lines: exceeded the 500-line limit.
   "src/components/Editor.tsx": 628 lines (+128)
   "src/hooks/useSearch.ts": 501 lines (+1)
 Split the listed files and stage the changes again.
@@ -69,7 +69,7 @@ Automatic installation requires a direct development dependency, `hooks.autoInst
 
 CI, production, archives without Git metadata and `RULEKITE=0` skip native setup.
 
-## RK001 · max-file-lines
+## max-file-lines
 
 - Each added, modified or renamed regular file is checked at its staged destination. Unstaged edits, untouched files, deletions, symlinks and submodules are ignored.
 - Blank lines and comments count. LF, CRLF and CR are line endings. A final line ending closes the last line. An empty file has zero lines.
@@ -90,14 +90,14 @@ These conventions identify files to skip:
 | Generated files and snapshots | File names matching `*.generated.*`, `*.gen.*` or `*.snap.*` |
 | Generator headers | A leading comment with a line starting with `@generated`, `Auto-generated`, `Auto generated` or `Code generated ... DO NOT EDIT` in the first 2 KiB |
 
-## RK002 · asset-path-case
+## asset-path-case
 
 A reference that works on a case-insensitive laptop can fail after deployment. RuleKite compares the full path, including directory names and the extension, against regular files in the Git index. Mixed-case names and spaces are allowed.
 
 For a tracked file named `public/icons/Logo.svg`, `/icons/Logo.svg` passes. A reference to `/icons/logo.svg` produces a message with a line, column and suggested spelling.
 
 ```text
-RuleKite RK002 (asset-path-case) [error]: asset paths differ in case and may fail on case-sensitive hosts.
+RuleKite [error] asset-path-case: asset paths differ in case and may fail on case-sensitive hosts.
   "src/page.tsx": 1:15 "/icons/logo.svg" differs from "public/icons/Logo.svg" in Git. Use "/icons/Logo.svg".
 Match the exact paths in Git and stage the corrected references.
 Commit blocked.

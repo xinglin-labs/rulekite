@@ -29,7 +29,7 @@
       "properties": {
         "asset-path-case": {
           "type": "object",
-          "description": "RK002 compares the case of local asset references with paths in the Git index.",
+          "description": "Compares the case of local asset references with paths in the Git index.",
           "additionalProperties": false,
           "properties": {
             "level": { "$ref": "#/definitions/level" },
@@ -61,7 +61,7 @@
         },
         "max-file-lines": {
           "type": "object",
-          "description": "RK001 counts physical lines in each staged source file, including comments and blank lines.",
+          "description": "Counts physical lines in each staged source file, including comments and blank lines.",
           "additionalProperties": false,
           "properties": {
             "level": { "$ref": "#/definitions/level" },

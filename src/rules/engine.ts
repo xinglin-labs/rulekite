@@ -10,7 +10,6 @@ interface SourceFile {
 }
 
 interface RuleInfo {
-  id: string;
   name: string;
   level: Exclude<Level, 'off'>;
   summary: string;
@@ -67,8 +66,8 @@ export function runRules(
   }
   const violations = groups
     .filter(group => group.findings.length)
-    .map(({ rule: { id, name, level, summary, guidance }, findings }) =>
-      ({ id, name, level, summary, guidance, findings }));
+    .map(({ rule: { name, level, summary, guidance }, findings }) =>
+      ({ name, level, summary, guidance, findings }));
   return { checked, violations };
 }
 

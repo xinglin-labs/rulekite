@@ -6,8 +6,8 @@ export function report({ checked, violations }: CheckResult): number {
     console.log(`RuleKite: ${checked} staged ${noun} checked. No violations.`);
     return 0;
   }
-  for (const { id, name, level, summary, guidance, findings } of violations) {
-    console.error(`RuleKite ${id} (${name}) [${level}]: ${summary}`);
+  for (const { name, level, summary, guidance, findings } of violations) {
+    console.error(`RuleKite [${level}] ${name}: ${summary}`);
     for (const { path, message } of findings) {
       console.error(`  ${JSON.stringify(path)}: ${message}`);
     }

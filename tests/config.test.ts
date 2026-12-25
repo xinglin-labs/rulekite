@@ -65,7 +65,7 @@ describe('rulekite.jsonc', () => {
   });
 
   it.each(['', 'null', '[]', '/* no object */', '{"hooks":', '{"$schema":1}', '{"files":false}',
-    '{"rules":{"RK001":{}}}', '{"other":{}}', '{"hooks":{"autoInstall":null}}', '{"rules":{},"rules":{}}',
+    '{"rules":{"unknown-rule":{}}}', '{"other":{}}', '{"hooks":{"autoInstall":null}}', '{"rules":{},"rules":{}}',
     '{"rules":{"max-file-lines":{"level":"off","level":"warn"}}}', '{"__proto__":{"rules":{}}}',
   ])('rejects invalid or ambiguous configuration %#', source => {
     expect(() => readConfig(source)).toThrow(/rulekite\.jsonc/);

@@ -19,7 +19,6 @@ export function countLines(source: Buffer): number {
 
 export function maxFileLines(max: number, level: FileRule['level'], exclude: string[]): FileRule {
   return {
-    id: 'RK001',
     name: 'max-file-lines',
     level,
     summary: `exceeded the ${max}-line limit.`,

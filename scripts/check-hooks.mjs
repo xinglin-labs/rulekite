@@ -15,7 +15,7 @@ export async function checkCommits(git, cwd, managed = false) {
   await stage(500);
   assert.match(await commit('At limit'), /No violations/);
   await stage(501);
-  assert.match(await commit('Over limit', 1), /RK001[\s\S]*501 lines/);
+  assert.match(await commit('Over limit', 1), /RuleKite \[error\] max-file-lines[\s\S]*501 lines/);
   await stage(499);
   writeFileSync(file, '// unstaged\n'.repeat(503));
   assert.match(await commit('Partial staging'), /No violations/);
@@ -27,7 +27,7 @@ export async function checkCommits(git, cwd, managed = false) {
     writeFileSync(mode, 'reject');
     assert.match(await commit('Previous check failed', 1), /prior-hook-rejected/);
     writeFileSync(mode, 'restage');
-    assert.match(await commit('Prior job changed the index', 1), /RK001[\s\S]*501 lines/);
+    assert.match(await commit('Prior job changed the index', 1), /RuleKite \[error\] max-file-lines[\s\S]*501 lines/);
   }
 }
 

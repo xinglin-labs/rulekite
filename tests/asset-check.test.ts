@@ -40,7 +40,7 @@ beforeEach(() => {
 
 afterEach(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
 
-describe('RK002 staged checks', () => {
+describe('asset-path-case staged checks', () => {
   it('uses the complete index and complete staged source even when disk paths match the wrong reference', () => {
     stage('public/Icons/My Logo.PNG');
     const line = 'const logo = "/icons/my%20logo.png?v=2#large";';
@@ -54,7 +54,7 @@ describe('RK002 staged checks', () => {
     const before = git('ls-files', '--stage');
     const mismatch = check();
     expect(mismatch.status).toBe(1);
-    expect(mismatch.output).toContain('RK002 (asset-path-case) [error]');
+    expect(mismatch.output).toContain('RuleKite [error] asset-path-case');
     expect(mismatch.output).toContain('"src/page.tsx": 1:15');
     expect(mismatch.output).toContain('"/Icons/My%20Logo.PNG?v=2#large"');
     expect(git('ls-files', '--stage')).toBe(before);
@@ -87,7 +87,7 @@ describe('RK002 staged checks', () => {
     writeFileSync(join(cwd, 'rulekite.jsonc'), '{}');
     const result = check();
     expect(result.status).toBe(0);
-    expect(result.output).toContain('RK002 (asset-path-case) [warn]');
+    expect(result.output).toContain('RuleKite [warn] asset-path-case');
     expect(result.output).toContain('"@/Book.PDF"');
     expect(result.output).toContain('"/Marker.svg"');
     expect(result.output).toContain('"./Fonts/Test.woff2?v=1"');
@@ -122,14 +122,14 @@ describe('RK002 staged checks', () => {
     };
     const both = configure('error', 'warn');
     expect(both.status).toBe(1);
-    expect(both.output).toContain('RK001 (max-file-lines) [error]');
-    expect(both.output).toContain('RK002 (asset-path-case) [warn]');
+    expect(both.output).toContain('RuleKite [error] max-file-lines');
+    expect(both.output).toContain('RuleKite [warn] asset-path-case');
     expect(both.output).toContain('"./Logo.png"');
     expect(both.output.match(/Commit blocked/g)).toHaveLength(1);
     const excluded = configure('warn', 'error', ['src/view.js']);
     expect(excluded.status).toBe(0);
-    expect(excluded.output).toContain('RK001');
-    expect(excluded.output).not.toContain('RK002');
+    expect(excluded.output).toContain('RuleKite [warn] max-file-lines');
+    expect(excluded.output).not.toContain('asset-path-case');
     expect(configure('off', 'error').status).toBe(1);
   });
 
@@ -139,7 +139,7 @@ describe('RK002 staged checks', () => {
       stage('rulekite.jsonc', '{"rules":{"asset-path-case":{"level":"warn"}}}');
       const result = check();
       expect(result.status).toBe(2);
-      expect(result.output).toContain(path);
+      expect(result.output).toContain('RuleKite: asset-path-case could not parse ' + JSON.stringify(path));
       expect(result.output).toContain('rules.asset-path-case.exclude');
       stage('rulekite.jsonc', JSON.stringify({ rules: { 'asset-path-case': { exclude: [path] } } }));
       expect(check()).toMatchObject({ status: 0, output: expect.stringContaining('1 staged file') });

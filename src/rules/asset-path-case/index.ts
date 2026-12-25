@@ -7,7 +7,6 @@ import { references } from './references.js';
 export function assetPathCase(options: AssetOptions, level: FileRule['level'], exclude: string[]): FileRule {
   const lookup = createLookup(options, indexedPaths);
   return {
-    id: 'RK002',
     name: 'asset-path-case',
     level,
     summary: 'asset paths differ in case and may fail on case-sensitive hosts.',

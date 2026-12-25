@@ -77,12 +77,12 @@ try {
   assert.equal(readFileSync(join(installed, 'schema.json'), 'utf8'), readFileSync('schema.json', 'utf8'));
   await run('git', ['init', '-q']);
   await checkStagedFile(500, 0, /1 staged file checked/);
-  await checkStagedFile(501, 1, /RK001[\s\S]*501 lines/);
+  await checkStagedFile(501, 1, /RuleKite \[error\] max-file-lines[\s\S]*501 lines/);
   const config = join(cwd, 'rulekite.jsonc');
   writeFileSync(config, '{"rules":{"max-file-lines":{"level":"warn","options":{"max":1}}}}');
   await run('git', ['add', 'rulekite.jsonc']);
   writeFileSync(config, '{}');
-  await checkStagedFile(3, 0, /RK001 \(max-file-lines\) \[warn\][\s\S]*3 lines \(\+2\)/);
+  await checkStagedFile(3, 0, /RuleKite \[warn\] max-file-lines[\s\S]*3 lines \(\+2\)/);
   console.log('Verified ' + pkg.id + ' contents, installation and staged checks.');
   await checkManagers(run, cwd, env, pkg.filename);
   await withRegistry(join(cwd, pkg.filename), manifest, async registry => {

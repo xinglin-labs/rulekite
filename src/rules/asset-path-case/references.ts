@@ -25,7 +25,7 @@ export function references(path: string, source: Buffer): Reference[] {
     const location = line ? ':' + line + ':' + column : '';
     const reason = details.reason ?? details.message.split('\n')[0]!.replace(/ \(\d+:\d+\)$/, '');
     throw new Error(
-      'RK002 (asset-path-case) could not parse ' + JSON.stringify(path) + location + ': ' + reason +
+      'asset-path-case could not parse ' + JSON.stringify(path) + location + ': ' + reason +
       '\nFix the syntax or exclude the file in rules.asset-path-case.exclude.',
       { cause: error },
     );

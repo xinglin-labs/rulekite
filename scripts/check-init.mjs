@@ -141,7 +141,7 @@ export async function checkInit(run, base, manifest, environment, registry, requ
   await git(cwd, ['add', 'demo.ts', 'public/icons/Logo.svg']);
   writeFileSync(join(cwd, 'demo.ts'), 'const logo = "/icons/Logo.svg";\n');
   const mismatch = await git(cwd, [...author, 'commit', '-m', 'Wrong asset case'], { status: 1 });
-  assert.match(mismatch, /RK002 \(asset-path-case\)[\s\S]*\/icons\/Logo\.svg/);
+  assert.match(mismatch, /RuleKite \[error\] asset-path-case[\s\S]*\/icons\/Logo\.svg/);
   await git(cwd, ['add', 'demo.ts']);
   assert.match(await git(cwd, [...author, 'commit', '-m', 'Match asset case']), /No violations/);
 

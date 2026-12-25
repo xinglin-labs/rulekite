@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { countLines, maxFileLines } from '../src/rules/max-file-lines.js';
 
-describe('RK001 physical lines', () => {
+describe('max-file-lines physical lines', () => {
   it.each([
     ['', 0],
     ['a', 1],

@@ -36,7 +36,10 @@ afterEach(() => {
 });
 
 it('prints help and reports invalid usage and Git errors', () => {
-  expect(run(['--help'])).toMatchObject({ status: 0, output: expect.stringContaining('--staged') });
+  const help = run(['--help']);
+  expect(help).toMatchObject({ status: 0, output: expect.stringContaining('--staged') });
+  expect(help.output).toMatch(/^max-file-lines checks /m);
+  expect(help.output).toMatch(/^asset-path-case compares /m);
   expect(run(['check'])).toMatchObject({ status: 2, output: expect.stringContaining('Usage:') });
   expect(run()).toMatchObject({ status: 2, output: expect.stringContaining('Git index') });
 });
@@ -85,7 +88,7 @@ describe('check --staged', () => {
     }
     const result = run();
     expect(result.status).toBe(1);
-    expect(result.output).toContain('RK001');
+    expect(result.output).toContain('RuleKite [error] max-file-lines');
     expect(result.output).toContain('"a\\tfile.ts": 628 lines (+128)');
     expect(result.output).toContain('"z\\nname.scss": 501 lines (+1)');
   });
@@ -157,7 +160,7 @@ describe('check --staged', () => {
     write('rulekite.jsonc', '{}');
     const result = run(undefined, join(cwd, 'src'));
     expect(result.status).toBe(1);
-    expect(result.output).toContain('RK001 (max-file-lines)');
+    expect(result.output).toContain('RuleKite [error] max-file-lines');
     expect(result.output).toContain('2-line limit');
     expect(result.output).toContain('"src/large.js": 3 lines (+1)');
     expect(result.output).not.toContain('src/small.ts');
@@ -178,14 +181,13 @@ describe('check --staged', () => {
     expect(check(601, 'error').status).toBe(0);
     const warning = check(600, 'warn');
     expect(warning.status).toBe(0);
-    expect(warning.output).toContain('RK001 (max-file-lines)');
-    expect(warning.output).toMatch(/warn/i);
+    expect(warning.output).toContain('RuleKite [warn] max-file-lines');
     expect(warning.output).toContain('601 lines (+1)');
     expect(warning.output).not.toMatch(/Commit blocked|No violations/);
     expect(check(1, 'off')).toMatchObject({ status: 0, output: expect.stringContaining('1 staged file') });
     const off = check(1, 'off', 'off');
     expect(off).toMatchObject({ status: 0, output: expect.stringContaining('0 staged') });
-    expect(off.output).not.toContain('RK001');
+    expect(off.output).not.toContain('max-file-lines');
   });
 
   it('reports staged configuration errors even when there are no source files', () => {

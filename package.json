@@ -4,9 +4,9 @@
   "description": "Check staged source files against a 500-line limit before committing.",
   "license": "MIT",
   "author": "xing-lin (https://github.com/xing-lin)",
-  "homepage": "https://github.com/xing-lin/rulekite#readme",
+  "homepage": "https://github.com/xinglin-labs/rulekite#readme",
   "bugs": {
-    "url": "https://github.com/xing-lin/rulekite/issues"
+    "url": "https://github.com/xinglin-labs/rulekite/issues"
   },
   "keywords": [
     "git-hooks",
@@ -33,7 +33,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/xing-lin/rulekite.git"
+    "url": "git+https://github.com/xinglin-labs/rulekite.git"
   },
   "engines": {
     "node": ">=22.18.0"

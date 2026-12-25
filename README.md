@@ -1,7 +1,7 @@
 # RuleKite
 
-[![CI](https://github.com/xing-lin/rulekite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xing-lin/rulekite/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/xing-lin/rulekite/blob/main/LICENSE)
+[![CI](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/xinglin-labs/rulekite/blob/main/LICENSE)
 
 RuleKite blocks a commit if any staged source file exceeds **500 physical lines**. It checks the exact content Git will commit, even when you stage only part of a file.
 
@@ -154,4 +154,4 @@ The test command builds the CLI and runs unit tests and Git integration tests in
 
 ## License
 
-[MIT](https://github.com/xing-lin/rulekite/blob/main/LICENSE) © 2026 xing-lin
+[MIT](https://github.com/xinglin-labs/rulekite/blob/main/LICENSE) © 2026 xing-lin

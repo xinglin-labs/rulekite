@@ -133,6 +133,18 @@ export async function checkInit(run, base, manifest, environment, registry, requ
   customize('error');
   assert.match(await git(cwd, [...author, 'commit', '-m', 'Warn above custom limit']), /\[warn\]/);
 
+  // An unstaged correction must not disguise a broken staged reference.
+  const icons = join(cwd, 'public/icons');
+  mkdirSync(icons, { recursive: true });
+  writeFileSync(join(icons, 'Logo.svg'), '<svg/>');
+  writeFileSync(join(cwd, 'demo.ts'), 'const logo = "/icons/logo.svg";\n');
+  await git(cwd, ['add', 'demo.ts', 'public/icons/Logo.svg']);
+  writeFileSync(join(cwd, 'demo.ts'), 'const logo = "/icons/Logo.svg";\n');
+  const mismatch = await git(cwd, [...author, 'commit', '-m', 'Wrong asset case'], { status: 1 });
+  assert.match(mismatch, /RK002 \(asset-path-case\)[\s\S]*\/icons\/Logo\.svg/);
+  await git(cwd, ['add', 'demo.ts']);
+  assert.match(await git(cwd, [...author, 'commit', '-m', 'Match asset case']), /No violations/);
+
   const annotated = original + '# preserve this comment\n';
   writeFileSync(hook(cwd), annotated);
   await cli(['setup']);

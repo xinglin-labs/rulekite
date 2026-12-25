@@ -4,7 +4,7 @@ import { report } from '../src/reporter.js';
 
 describe('staged file rules', () => {
   it('reports the rule ID, name, level and staged violations for RK001', () => {
-    const source = Buffer.from('x\n'.repeat(501));
+    const source = Buffer.from('/* line */\n'.repeat(501));
     const result = runRules([
       { path: 'readme.md', source },
       { path: 'one.ts', source },

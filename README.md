@@ -3,7 +3,7 @@
 [![CI](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/xinglin-labs/rulekite/blob/main/LICENSE)
 
-RuleKite checks the length of staged source files. By default, it blocks a commit if any file exceeds **500 physical lines**. It checks the exact content Git will commit, even when you stage only part of a file.
+RuleKite checks staged file length and capitalization in local asset paths. By default, it blocks commits when a file exceeds **500 physical lines** or a reference differs in case from its path in Git. It checks the exact content Git will commit, even when you stage only part of a file.
 
 ```text
 RuleKite RK001 (max-file-lines) [error]: exceeded the 500-line limit.
@@ -90,9 +90,34 @@ These conventions identify files to skip:
 | Generated files and snapshots | File names matching `*.generated.*`, `*.gen.*` or `*.snap.*` |
 | Generator headers | A leading comment with a line starting with `@generated`, `Auto-generated`, `Auto generated` or `Code generated ... DO NOT EDIT` in the first 2 KiB |
 
+## RK002 · asset-path-case
+
+A reference that works on a case-insensitive laptop can fail after deployment. RuleKite compares the full path, including directory names and the extension, against regular files in the Git index. Mixed-case names and spaces are allowed.
+
+For a tracked file named `public/icons/Logo.svg`, `/icons/Logo.svg` passes. A reference to `/icons/logo.svg` produces a message with a line, column and suggested spelling.
+
+```text
+RuleKite RK002 (asset-path-case) [error]: asset paths differ in case and may fail on case-sensitive hosts.
+  "src/page.tsx": 1:15 "/icons/logo.svg" differs from "public/icons/Logo.svg" in Git. Use "/icons/Logo.svg".
+Match the exact paths in Git and stage the corrected references.
+Commit blocked.
+```
+
+| Reference | Resolution |
+| --- | --- |
+| Root-relative URLs in JSX attributes, constants, objects and arrays | `/icons/logo.svg` maps to `public/icons/logo.svg` by default. |
+| Static JS/TS imports | Resolve `./` and `../` from the source file. Explicit aliases such as `@/icons/logo.svg` resolve from their configured directory. |
+| CSS and SCSS `url()` | Resolve root URLs, configured aliases and stylesheet-relative paths. |
+
+URL lookups ignore queries and fragments and decode percent escapes once per segment. Suggestions preserve URL encoding, queries and fragments. An exact match wins. If there are several case-insensitive matches and no exact match, the report lists every candidate. Missing files are skipped.
+
+RuleKite checks complete literal values where they are declared, including fixture data. It skips comments, external URLs, dynamic imports, interpolated or concatenated paths, ambiguous relative JSX URLs and unsafe URL escapes. It does not evaluate project code, load build settings, inspect Tailwind classes or search untouched source files when an asset is renamed.
+
+A syntax error that prevents parsing blocks the check even at `warn`. To skip a particular source file, add it to `rules.asset-path-case.exclude`. Excluding a source file never removes a lookup target from the Git index.
+
 ## Configuration
 
-Use an optional `rulekite.jsonc` at the Git root. The [bundled schema](./schema.json) provides editor completions. Comments and trailing commas are supported. Here is an example that warns above 350 lines and adds two exclusions.
+Use an optional `rulekite.jsonc` at the Git root. The [bundled schema](./schema.json) provides editor completions. Comments and trailing commas are supported. This example warns above 350 lines, adds exclusions and checks PDF references alongside the default media types.
 
 ```jsonc
 {
@@ -105,6 +130,15 @@ Use an optional `rulekite.jsonc` at the Git root. The [bundled schema](./schema.
       "level": "warn",
       "exclude": ["app/(internal)/[id]/fixtures/"],
       "options": { "max": 350 }
+    },
+    "asset-path-case": {
+      "level": "error",
+      "exclude": ["src/demo/"],
+      "options": {
+        "publicDir": "public",
+        "aliases": { "@": "src/", "@assets": "public/assets/" },
+        "extensions": ["...", ".pdf"]
+      }
     }
   }
 }
@@ -112,6 +146,9 @@ Use an optional `rulekite.jsonc` at the Git root. The [bundled schema](./schema.
 
 - `level` defaults to `"error"` (block the commit). Set it to `"warn"` to report and allow the commit or `"off"` to skip the check.
 - `options.max` accepts a positive integer. The default is `500`. Files exactly at the limit pass.
+- `asset-path-case.options.publicDir` selects one directory relative to the Git root. It defaults to `public`.
+- `aliases` maps full prefixes to repository-relative directories. The longest matching prefix wins. No aliases are inferred from project settings.
+- `extensions` replaces the default list. Use `[".svg"]` for SVG alone, or include `"..."` to keep the defaults. Extensions are selected case-insensitively. Defaults cover images and icons (`png jpg jpeg gif svg webp avif ico bmp`), fonts (`woff woff2 ttf otf eot`), video (`mp4 webm ogv mov`) and audio (`mp3 wav ogg m4a aac flac`).
 - `files.exclude` applies to all rules. A rule's own `exclude` adds paths for that rule alone. Both lists extend the built-in exclusions.
 - Keep any `hooks.autoInstall` setting created by `init`. This setting controls native hook installation.
 
@@ -128,8 +165,8 @@ Move the top-level `rulekite.exclude` array to `files.exclude` and `rulekite.aut
 | Code | Meaning |
 | --- | --- |
 | 0 | Checks passed or only emitted warnings, doctor found no remaining issue, or initialization completed, was previewed or was cancelled. |
-| 1 | A file exceeded the configured limit at the `error` level, or doctor reported an unresolved setup issue. |
-| 2 | Invalid arguments, invalid configuration, Git error or setup failure. |
+| 1 | A rule reported a violation at the `error` level, or doctor reported an unresolved setup issue. |
+| 2 | Invalid arguments, invalid configuration, source parsing failure, Git error or setup failure. |
 
 A nonzero staged check stops a normal commit through the configured hook. Local hooks can be bypassed. RuleKite does not enforce a server-side policy.
 

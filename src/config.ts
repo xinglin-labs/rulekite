@@ -80,34 +80,76 @@ function exclusions(value: unknown, path: string): string[] {
 
 export type Level = 'off' | 'warn' | 'error';
 
-interface Config {
-  hooks: { autoInstall?: boolean };
-  files: { exclude: string[] };
-  rules: {
-    'max-file-lines': { level: Level; exclude: string[]; options: { max: number } };
-  };
+const defaultExtensions = [
+  '.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.avif', '.ico', '.bmp',
+  '.woff', '.woff2', '.ttf', '.otf', '.eot', '.mp4', '.webm', '.ogv', '.mov',
+  '.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac',
+];
+
+function directory(value: unknown, path: string): string {
+  if (typeof value !== 'string' || !value.trim() || /^(?:\/|[a-zA-Z]:)|\\|\0/.test(value) ||
+      value.split('/').includes('..')) {
+    invalid(path + ' must be a repository-relative directory using forward slashes.');
+  }
+  return value.split('/').filter(part => part && part !== '.').join('/');
 }
 
-export function readConfig(source?: string): Config {
+function assetOptions(options: Record<string, unknown>) {
+  const path = 'rules.asset-path-case.options';
+  const { publicDir = 'public', extensions = ['...'], aliases = {} } = options;
+  if (!Array.isArray(extensions)) invalid(path + '.extensions must be an array.');
+  const suffixes = extensions.flatMap(value => {
+    if (value === '...') return defaultExtensions;
+    if (typeof value !== 'string' || !/^\.[a-zA-Z0-9_-]+$/.test(value)) {
+      invalid(path + '.extensions requires dot-prefixed extensions or "...".');
+    }
+    return value.toLowerCase();
+  });
+  if (!isObject(aliases)) invalid(path + '.aliases must map aliases to directories.');
+  const mappings: Record<string, string> = Object.create(null);
+  for (const [name, target] of Object.entries(aliases)) {
+    const key = name.replace(/\/$/, '');
+    if (!key || /^[./]|[\s\\:?#]|\/\/|\/$|\/\.{1,2}(?:\/|$)/.test(key) || Object.hasOwn(mappings, key)) {
+      invalid(path + '.aliases has an invalid or duplicate prefix ' + JSON.stringify(name) + '.');
+    }
+    mappings[key] = directory(target, path + '.aliases.' + name);
+  }
+  return { publicDir: directory(publicDir, path + '.publicDir'), aliases: mappings, extensions: new Set(suffixes) };
+}
+
+export type AssetOptions = ReturnType<typeof assetOptions>;
+
+function ruleSettings(rules: Record<string, unknown>, name: string, keys: string[]) {
+  const path = 'rules.' + name;
+  const rule = section(rules[name], path, ['level', 'exclude', 'options']);
+  const { level = 'error' } = rule;
+  if (level !== 'off' && level !== 'warn' && level !== 'error') invalid(path + '.level must be off, warn or error.');
+  return {
+    level,
+    exclude: exclusions(rule.exclude, path + '.exclude'),
+    options: section(rule.options, path + '.options', keys),
+  } as const;
+}
+
+export function readConfig(source?: string) {
   const config = section(source === undefined ? {} : parseConfig(source), '', ['$schema', 'hooks', 'files', 'rules']);
   if (config.$schema !== undefined && typeof config.$schema !== 'string') invalid('$schema must be a string.');
   const { autoInstall } = section(config.hooks, 'hooks', ['autoInstall']);
   if (autoInstall !== undefined && typeof autoInstall !== 'boolean') invalid('hooks.autoInstall must be a boolean.');
   const files = section(config.files, 'files', ['exclude']);
-  const rules = section(config.rules, 'rules', ['max-file-lines']);
-  const path = 'rules.max-file-lines';
-  const rule = section(rules['max-file-lines'], path, ['level', 'exclude', 'options']);
-  const { level = 'error' } = rule;
-  if (level !== 'off' && level !== 'warn' && level !== 'error') invalid(path + '.level must be off, warn or error.');
-  const { max = 500 } = section(rule.options, path + '.options', ['max']);
+  const rules = section(config.rules, 'rules', ['max-file-lines', 'asset-path-case']);
+  const lines = ruleSettings(rules, 'max-file-lines', ['max']);
+  const { max = 500 } = lines.options;
   if (typeof max !== 'number' || !Number.isInteger(max) || max < 1) {
-    invalid(path + '.options.max must be a positive integer.');
+    invalid('rules.max-file-lines.options.max must be a positive integer.');
   }
+  const assets = ruleSettings(rules, 'asset-path-case', ['publicDir', 'aliases', 'extensions']);
   return {
     hooks: { autoInstall },
     files: { exclude: exclusions(files.exclude, 'files.exclude') },
     rules: {
-      'max-file-lines': { level, exclude: exclusions(rule.exclude, path + '.exclude'), options: { max } },
+      'max-file-lines': { ...lines, options: { max } },
+      'asset-path-case': { ...assets, options: assetOptions(assets.options) },
     },
   };
 }

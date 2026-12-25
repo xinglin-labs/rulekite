@@ -79,3 +79,12 @@ export function* readBlobs(entries: Entry[]) {
     }
   }
 }
+
+// Include unchanged and excluded targets. Only their indexed names are needed.
+export function* indexedPaths(): Iterable<string> {
+  const data = git(['ls-files', '--stage', '--full-name', '-z', '--', ':/']);
+  for (const entry of data.toString('utf8').split('\0')) {
+    const header = /^100(?:644|755) [a-f0-9]+ 0\t/.exec(entry);
+    if (header) yield entry.slice(header[0].length);
+  }
+}

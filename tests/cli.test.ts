@@ -77,7 +77,7 @@ describe('check --staged', () => {
     // Stage the names directly. Windows cannot create such files on disk.
     for (const [name, lines] of [['a\tfile.ts', 628], ['z\nname.scss', 501]] as const) {
       const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], {
-        cwd, env, input: 'x\n'.repeat(lines), encoding: 'utf8',
+        cwd, env, input: '/* line */\n'.repeat(lines), encoding: 'utf8',
       }).trim();
       execFileSync('git', ['-c', 'core.protectNTFS=false', 'update-index', '-z', '--index-info'], {
         cwd, env, input: '100644 ' + oid + '\t' + name + '\0',
@@ -130,7 +130,10 @@ describe('check --staged', () => {
     const config = `{
       // Keep generated files out of the check.
       "files": { "exclude": ["src/legacy/"] },
-      "rules": { "max-file-lines": { "exclude": ["src/main.ts"] } },
+      "rules": {
+        "max-file-lines": { "exclude": ["src/main.ts"] },
+        "asset-path-case": { "exclude": ["src/main.ts"] }
+      },
     }`;
     write('rulekite.jsonc', config);
     git('add', '.');
@@ -165,8 +168,10 @@ describe('check --staged', () => {
 
   it('supports a higher limit, warnings and disabling the rule', () => {
     write('main.ts', 601);
-    const check = (max: number, level: string) => {
-      write('rulekite.jsonc', JSON.stringify({ rules: { 'max-file-lines': { level, options: { max } } } }));
+    const check = (max: number, level: string, assets = 'error') => {
+      write('rulekite.jsonc', JSON.stringify({
+        rules: { 'max-file-lines': { level, options: { max } }, 'asset-path-case': { level: assets } },
+      }));
       git('add', '.');
       return run();
     };
@@ -177,7 +182,8 @@ describe('check --staged', () => {
     expect(warning.output).toMatch(/warn/i);
     expect(warning.output).toContain('601 lines (+1)');
     expect(warning.output).not.toMatch(/Commit blocked|No violations/);
-    const off = check(1, 'off');
+    expect(check(1, 'off')).toMatchObject({ status: 0, output: expect.stringContaining('1 staged file') });
+    const off = check(1, 'off', 'off');
     expect(off).toMatchObject({ status: 0, output: expect.stringContaining('0 staged') });
     expect(off.output).not.toContain('RK001');
   });

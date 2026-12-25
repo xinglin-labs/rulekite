@@ -1,6 +1,7 @@
 import { assertNoLegacyConfig, isGenerated, readConfig, type Level } from '../config.js';
 import { readBlobs, stagedFiles, stagedSettings } from '../git.js';
 import { report } from '../reporter.js';
+import { assetPathCase } from './asset-path-case/index.js';
 import { maxFileLines } from './max-file-lines.js';
 
 interface SourceFile {
@@ -32,9 +33,16 @@ export interface CheckResult {
 }
 
 function enabledRules(config: ReturnType<typeof readConfig>): FileRule[] {
-  const { level, exclude, options } = config.rules['max-file-lines'];
-  if (level === 'off') return [];
-  return [maxFileLines(options.max, level, [...config.files.exclude, ...exclude])];
+  const active: FileRule[] = [];
+  const lines = config.rules['max-file-lines'];
+  const assets = config.rules['asset-path-case'];
+  if (lines.level !== 'off') {
+    active.push(maxFileLines(lines.options.max, lines.level, [...config.files.exclude, ...lines.exclude]));
+  }
+  if (assets.level !== 'off') {
+    active.push(assetPathCase(assets.options, assets.level, [...config.files.exclude, ...assets.exclude]));
+  }
+  return active;
 }
 
 export function runRules(

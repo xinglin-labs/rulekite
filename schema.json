@@ -27,17 +27,44 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "asset-path-case": {
+          "type": "object",
+          "description": "RK002 compares the case of local asset references with paths in the Git index.",
+          "additionalProperties": false,
+          "properties": {
+            "level": { "$ref": "#/definitions/level" },
+            "exclude": { "$ref": "#/definitions/exclude" },
+            "options": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "publicDir": {
+                  "description": "Map root-relative URLs to this directory at the Git root.",
+                  "default": "public",
+                  "allOf": [{ "$ref": "#/definitions/directory" }]
+                },
+                "aliases": {
+                  "type": "object",
+                  "description": "Map explicit import and stylesheet prefixes to directories at the Git root.",
+                  "propertyNames": { "pattern": "^(?![./])(?!.*//)(?!.*\\/\\.{1,2}(?:\\/|$))[^\\s\\\\:?#]+$" },
+                  "additionalProperties": { "$ref": "#/definitions/directory" }
+                },
+                "extensions": {
+                  "type": "array",
+                  "description": "Dot-prefixed asset extensions. Include ... to keep the built-in media types.",
+                  "default": ["..."],
+                  "items": { "type": "string", "pattern": "^(?:\\.\\.\\.|\\.[a-zA-Z0-9_-]+)$" }
+                }
+              }
+            }
+          }
+        },
         "max-file-lines": {
           "type": "object",
           "description": "RK001 counts physical lines in each staged source file, including comments and blank lines.",
           "additionalProperties": false,
           "properties": {
-            "level": {
-              "type": "string",
-              "enum": ["off", "warn", "error"],
-              "default": "error",
-              "description": "Skip the rule, report without blocking, or block the commit."
-            },
+            "level": { "$ref": "#/definitions/level" },
             "exclude": { "$ref": "#/definitions/exclude" },
             "options": {
               "type": "object",
@@ -57,6 +84,16 @@
     }
   },
   "definitions": {
+    "level": {
+      "type": "string",
+      "enum": ["off", "warn", "error"],
+      "default": "error",
+      "description": "Skip the rule, report without blocking, or block the commit."
+    },
+    "directory": {
+      "type": "string",
+      "pattern": "^(?!\\s*$)(?!/|[a-zA-Z]:)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\\\u0000]+$"
+    },
     "exclude": {
       "type": "array",
       "description": "Additional repository-relative paths or globs. A trailing slash skips a directory tree.",

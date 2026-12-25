@@ -1,7 +1,7 @@
 {
   "name": "rulekite",
   "version": "0.4.0",
-  "description": "Check staged source files against a configurable line limit before committing.",
+  "description": "Check staged file length and local asset path casing before committing.",
   "license": "MIT",
   "author": "xing-lin (https://github.com/xing-lin)",
   "homepage": "https://github.com/xinglin-labs/rulekite#readme",
@@ -16,6 +16,7 @@
     "staged-files",
     "code-quality",
     "line-count",
+    "asset-paths",
     "typescript",
     "cli"
   ],
@@ -50,9 +51,13 @@
     "postinstall": "node -e \"if (!require('node:fs').existsSync('src/install.ts')) import('./dist/install.mjs')\""
   },
   "dependencies": {
+    "@babel/parser": "7.29.21",
     "diff": "8.0.4",
     "jsonc-parser": "3.3.1",
     "picomatch": "4.0.7",
+    "postcss": "8.5.35",
+    "postcss-scss": "4.0.9",
+    "postcss-value-parser": "4.2.0",
     "yaml": "2.9.1"
   },
   "devDependencies": {

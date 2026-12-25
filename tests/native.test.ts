@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -163,7 +163,10 @@ describe('native Git dispatch', () => {
     git('add', 'package.json');
     addPackage('linked');
     installHook();
-    expect(realpathSync(preCommitPath())).toBe(realpathSync(join(root, 'first', hook)));
+    // Windows can expose the same directory via an 8.3 alias and its long name.
+    const shared = statSync(join(root, 'first', hook), { bigint: true });
+    const linked = statSync(preCommitPath(), { bigint: true });
+    expect([linked.dev, linked.ino]).toEqual([shared.dev, shared.ino]);
     expect(commit()).toEqual({ status: 1, output: expect.stringContaining('linked') });
     rmSync('node_modules', { recursive: true });
     expect(commit()).toEqual({ status: 1, output: expect.stringContaining('install the development dependencies') });

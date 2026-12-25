@@ -1,0 +1,69 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "RuleKite",
+  "description": "Repository settings for RuleKite staged checks and hook installation.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "hooks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "autoInstall": {
+          "type": "boolean",
+          "description": "Allow the RuleKite postinstall script to install a native pre-commit hook."
+        }
+      }
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "exclude": { "$ref": "#/definitions/exclude" }
+      }
+    },
+    "rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max-file-lines": {
+          "type": "object",
+          "description": "RK001 counts physical lines in each staged source file, including comments and blank lines.",
+          "additionalProperties": false,
+          "properties": {
+            "level": {
+              "type": "string",
+              "enum": ["off", "warn", "error"],
+              "default": "error",
+              "description": "Skip the rule, report without blocking, or block the commit."
+            },
+            "exclude": { "$ref": "#/definitions/exclude" },
+            "options": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "max": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "default": 500,
+                  "description": "Maximum number of physical lines per file."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "exclude": {
+      "type": "array",
+      "description": "Additional repository-relative paths or globs. A trailing slash skips a directory tree.",
+      "items": {
+        "type": "string",
+        "pattern": "^(?!\\s*$)(?!\\./$)(?!(?:\\./)?(?:[!/]|[a-zA-Z]:))(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\]+$"
+      }
+    }
+  }
+}

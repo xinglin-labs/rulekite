@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { applyEdits, modify } from 'jsonc-parser';
 import type { Integration } from './managers.js';
 import { pnpmVersion } from './pnpm.js';
-import { readExcludes } from '../config.js';
+import { assertNoLegacyConfig } from '../config.js';
 
 export const managers = {
   pnpm: { lock: 'pnpm-lock.yaml', check: 'pnpm exec rulekite check --staged' },
@@ -43,8 +43,20 @@ function setField(text: string, path: string[], value: string | boolean | undefi
   return applyEdits(text, modify(text, path, value, { formattingOptions }));
 }
 
-export function updateManifest(source: string, version: string, migrate = false, mode: Integration = 'native') {
-  readExcludes(source, 'package.json');
+export function updateConfig(source: string | undefined, automatic: boolean): string {
+  if (source === undefined) {
+    return JSON.stringify({
+      $schema: './node_modules/rulekite/schema.json',
+      hooks: automatic ? { autoInstall: true } : undefined,
+    }, null, 2) + '\n';
+  }
+  return automatic ? setField(source, ['hooks', 'autoInstall'], true) : source;
+}
+
+export function updateManifest(
+  source: string, version: string, migrate = false, mode: Integration = 'native', autoInstall?: boolean,
+) {
+  assertNoLegacyConfig(source, 'package.json');
   const pkg = JSON.parse(source);
   const manager = detectManager(pkg.packageManager);
   if (pkg.name === 'rulekite') throw new Error('Cannot add RuleKite as a dependency of itself.');
@@ -63,7 +75,7 @@ export function updateManifest(source: string, version: string, migrate = false,
   const prefix = suffix ? current.slice(0, -suffix.length).replace(/\s*&&\s*$/, '') : current;
   const packageManager: string | undefined = pkg.packageManager;
   let text = source;
-  if (!deps.rulekite || /^[~^]?0\.[123]\.\d+$/.test(deps.rulekite)) {
+  if (!deps.rulekite || /^[~^]?0\.(?:[123]\.\d+|4\.0)$/.test(deps.rulekite)) {
     const section = pkg.dependencies?.rulekite ? 'dependencies' : 'devDependencies';
     text = setField(text, [section, 'rulekite'], version);
   }
@@ -73,8 +85,8 @@ export function updateManifest(source: string, version: string, migrate = false,
     return { text, manager, dependenciesChanged, packageManager, automatic: false };
   }
   const pnpm = pnpmVersion(packageManager);
-  const automatic = migrate || pkg.rulekite?.autoInstall === true ||
-    (manager === 'pnpm' && !suffix && pkg.rulekite?.autoInstall !== false && pnpm.selectiveCache);
+  const automatic = migrate || autoInstall === true ||
+    (manager === 'pnpm' && !suffix && autoInstall !== false && pnpm.selectiveCache);
   if (automatic && (manager !== 'pnpm' || pnpm.major < 10)) {
     throw new Error('Automatic installation requires pnpm 10 or newer. Check packageManager or run via pnpm dlx.');
   }
@@ -94,7 +106,6 @@ export function updateManifest(source: string, version: string, migrate = false,
 
   if (automatic) {
     if (suffix) text = setField(text, ['scripts', 'prepare'], prefix || undefined);
-    if (pkg.rulekite?.autoInstall !== true) text = setField(text, ['rulekite', 'autoInstall'], true);
   } else if (!suffix) {
     text = setField(text, ['scripts', 'prepare'], current ? old + ' && ' + prepare : prepare);
   }

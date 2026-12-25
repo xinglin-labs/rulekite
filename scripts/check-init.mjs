@@ -74,27 +74,33 @@ export async function checkInit(run, base, manifest, environment, registry, requ
   console.log('Testing pnpm ' + version + ' with ' + (auto ? 'automatic' : 'prepare') + ' installation.');
   await git(seed, ['init', '-q']);
   const pkg = join(seed, 'package.json');
+  const config = join(seed, 'rulekite.jsonc');
+  const schema = './node_modules/rulekite/schema.json';
   writeFileSync(pkg, source);
   writeFileSync(join(seed, 'pnpm-workspace.yaml'), 'storeDir: ../store\n');
   assert.match(await pnpm(seed, dlx, { input: 'n\n' }), /Cancelled/);
   assert.equal(readFileSync(pkg, 'utf8'), source);
+  assert.ok(!existsSync(config));
   assert.ok(!existsSync(join(seed, 'node_modules')));
   assert.ok(!existsSync(hook(seed)));
 
   assert.match(await pnpm(seed, dlx, { input: 'yes\n' }), /RuleKite is ready/);
   const installed = JSON.parse(readFileSync(pkg, 'utf8'));
   assert.deepEqual(installed.devDependencies, { rulekite: manifest.version });
+  assert.ok(!Object.hasOwn(installed, 'rulekite'));
+  assert.ok(existsSync(join(seed, schema)));
   assert.ok(!existsSync(join(seed, 'lefthook.yml')));
   assert.doesNotMatch(readFileSync(join(seed, 'pnpm-workspace.yaml'), 'utf8'), /lefthook/i);
   if (auto) {
     assert.deepEqual(installed.scripts, scripts);
-    assert.equal(installed.rulekite.autoInstall, true);
+    assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')), { $schema: schema, hooks: { autoInstall: true } });
   } else {
     assert.ok(installed.scripts.prepare.startsWith(scripts.prepare + ' && '));
+    assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')), { $schema: schema });
   }
   assert.match(await pnpm(seed, dlx), /already configured/);
   assert.ok(existsSync(hook(seed)));
-  await git(seed, ['add', 'package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']);
+  await git(seed, ['add', 'package.json', 'rulekite.jsonc', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']);
   await git(seed, [...author, 'commit', '-q', '-m', 'Configure hooks']);
 
   const cwd = await clone('second checkout');
@@ -112,6 +118,21 @@ export async function checkInit(run, base, manifest, environment, registry, requ
   assert.equal(readFileSync(hook(cwd), 'utf8'), original);
   await cli(['doctor']);
   await checkCommits(git, cwd);
+
+  const settings = join(cwd, 'rulekite.jsonc');
+  const customize = level => writeFileSync(settings, JSON.stringify({
+    ...JSON.parse(readFileSync(config, 'utf8')),
+    rules: { 'max-file-lines': { level, options: { max: 2 } } },
+  }));
+  customize('error');
+  writeFileSync(join(cwd, 'demo.ts'), '// line\n'.repeat(3));
+  await git(cwd, ['add', 'rulekite.jsonc', 'demo.ts']);
+  customize('warn');
+  assert.match(await git(cwd, [...author, 'commit', '-m', 'Over custom limit'], { status: 1 }), /2-line limit/);
+  await git(cwd, ['add', 'rulekite.jsonc']);
+  customize('error');
+  assert.match(await git(cwd, [...author, 'commit', '-m', 'Warn above custom limit']), /\[warn\]/);
+
   const annotated = original + '# preserve this comment\n';
   writeFileSync(hook(cwd), annotated);
   await cli(['setup']);
@@ -127,7 +148,8 @@ export async function checkInit(run, base, manifest, environment, registry, requ
     assert.match(await pnpm(seed, [...dlx, '--auto-install'], { input: 'yes\n' }), /RuleKite is ready/);
     const migrated = JSON.parse(readFileSync(pkg, 'utf8'));
     assert.deepEqual(migrated.scripts, scripts);
-    assert.equal(migrated.rulekite.autoInstall, true);
+    assert.ok(!Object.hasOwn(migrated, 'rulekite'));
+    assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')), { $schema: schema, hooks: { autoInstall: true } });
     await git(seed, [...author, 'commit', '-am', 'Migrate to automatic installation']);
     const copy = await clone('migrated');
     await pnpm(copy, lock);

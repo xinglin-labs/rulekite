@@ -3,13 +3,14 @@
 [![CI](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/xinglin-labs/rulekite/blob/main/LICENSE)
 
-RuleKite blocks a commit if any staged source file exceeds **500 physical lines**. It checks the exact content Git will commit, even when you stage only part of a file.
+RuleKite checks the length of staged source files. By default, it blocks a commit if any file exceeds **500 physical lines**. It checks the exact content Git will commit, even when you stage only part of a file.
 
 ```text
-RuleKite RK001: exceeded the 500-line limit.
+RuleKite RK001 (max-file-lines) [error]: exceeded the 500-line limit.
   "src/components/Editor.tsx": 628 lines (+128)
   "src/hooks/useSearch.ts": 501 lines (+1)
-Commit blocked. Split the listed files and stage the changes again.
+Split the listed files and stage the changes again.
+Commit blocked.
 ```
 
 ## Quick start
@@ -20,7 +21,7 @@ Use Node.js 22.18+ and a standard `node_modules` layout. Run this once at the Gi
 pnpm dlx rulekite init
 ```
 
-Review the diff and type **y** to apply it. Press Enter to cancel, or use `pnpm dlx rulekite init --dry-run` to preview the plan. RuleKite adds one development dependency, `rulekite`. Commit the reviewed configuration and lockfile.
+Review the diff and type **y** to apply it. Press Enter to cancel, or use `pnpm dlx rulekite init --dry-run` to preview the plan. RuleKite adds one development dependency, `rulekite`, and creates a minimal `rulekite.jsonc`. Commit the reviewed configuration and lockfile.
 
 In a fresh clone, install dependencies as usual. For a pnpm project, run
 
@@ -64,15 +65,15 @@ Git worktrees can share a native hook. It runs the CLI from the checkout where y
 
 On pnpm 10 through 12.13, use `pnpm dlx rulekite init --auto-install` to keep project scripts unchanged. This disables the **whole project's side-effects cache**. On pnpm 12.14+, only RuleKite needs a cache exclusion.
 
-Automatic installation requires a direct development dependency, `rulekite.autoInstall: true` in `package.json` and pnpm build permission for RuleKite. The initializer configures these settings. For CLI-only use on pnpm versions that require a build decision, set `allowBuilds.rulekite: false`.
+Automatic installation requires a direct development dependency, `hooks.autoInstall: true` in `rulekite.jsonc` and pnpm build permission for RuleKite. The initializer configures these settings. For CLI-only use on pnpm versions that require a build decision, set `allowBuilds.rulekite: false`.
 
 CI, production, archives without Git metadata and `RULEKITE=0` skip native setup.
 
-## RK001 · What counts
+## RK001 · max-file-lines
 
 - Each added, modified or renamed regular file is checked at its staged destination. Unstaged edits, untouched files, deletions, symlinks and submodules are ignored.
 - Blank lines and comments count. LF, CRLF and CR are line endings. A final line ending closes the last line. An empty file has zero lines.
-- Two 300-line files pass. A file reduced from 800 to 750 lines still fails. Split it into cohesive units and stage the result.
+- At the default limit, two 300-line files pass. A file reduced from 800 to 750 lines still fails. Split it into cohesive units and stage the result.
 - `check --staged` only reads the index and Git objects. It never edits files, runs a formatter or stages changes.
 
 ### Default scope
@@ -89,30 +90,45 @@ These conventions identify files to skip:
 | Generated files and snapshots | File names matching `*.generated.*`, `*.gen.*` or `*.snap.*` |
 | Generator headers | A leading comment with a line starting with `@generated`, `Auto-generated`, `Auto generated` or `Code generated ... DO NOT EDIT` in the first 2 KiB |
 
-### Additional exclusions
+## Configuration
 
-For other naming conventions, add `rulekite.exclude` to the root `package.json`. Stage that change so the CLI can read it.
+Use an optional `rulekite.jsonc` at the Git root. The [bundled schema](./schema.json) provides editor completions. Comments and trailing commas are supported. Here is an example that warns above 350 lines and adds two exclusions.
 
-```json
+```jsonc
 {
-  "rulekite": {
-    "exclude": [
-      "src/legacy/**",
-      "src/widgets/OldEditor.tsx",
-      "app/(internal)/[id]/fixtures/"
-    ]
+  "$schema": "./node_modules/rulekite/schema.json",
+  "files": {
+    "exclude": ["src/legacy/"]
+  },
+  "rules": {
+    "max-file-lines": {
+      "level": "warn",
+      "exclude": ["app/(internal)/[id]/fixtures/"],
+      "options": { "max": 350 }
+    }
   }
 }
 ```
 
-Use repository-relative paths with forward slashes. A trailing slash includes the entire directory. Use `*` within one path segment or `**` across directories. Parentheses and square brackets are literal so Next.js route names work as written. Exclusions add to the defaults. Negated patterns and parent directory references are unsupported.
+- `level` defaults to `"error"` (block the commit). Set it to `"warn"` to report and allow the commit or `"off"` to skip the check.
+- `options.max` accepts a positive integer. The default is `500`. Files exactly at the limit pass.
+- `files.exclude` applies to all rules. A rule's own `exclude` adds paths for that rule alone. Both lists extend the built-in exclusions.
+- Keep any `hooks.autoInstall` setting created by `init`. This setting controls native hook installation.
+
+Use repository-relative paths with forward slashes. A trailing slash includes the entire directory. Use `*` within one path segment or `**` across directories. Parentheses and square brackets are literal so Next.js route names work as written. Negated patterns and parent directory references are unsupported.
+
+Stage configuration changes with `git add rulekite.jsonc`. The staged check reads the configuration from the Git index, including a previously committed file that has no new changes. A missing file uses defaults. An invalid file blocks the commit. The `init` and `doctor` commands read the working tree.
+
+### Migrating from package.json
+
+Move the top-level `rulekite.exclude` array to `files.exclude` and `rulekite.autoInstall` to `hooks.autoInstall` in `rulekite.jsonc`. Remove the top-level `rulekite` field from `package.json`, keep the dependency and installation scripts, and stage both files together. RuleKite reports old settings without rewriting them. Automatic hook installation skips invalid or legacy configuration.
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Checks passed, doctor found no remaining issue, or initialization completed, was previewed or was cancelled. |
-| 1 | At least one file exceeded 500 lines, or doctor reported an unresolved setup issue. |
+| 0 | Checks passed or only emitted warnings, doctor found no remaining issue, or initialization completed, was previewed or was cancelled. |
+| 1 | A file exceeded the configured limit at the `error` level, or doctor reported an unresolved setup issue. |
 | 2 | Invalid arguments, invalid configuration, Git error or setup failure. |
 
 A nonzero staged check stops a normal commit through the configured hook. Local hooks can be bypassed. RuleKite does not enforce a server-side policy.

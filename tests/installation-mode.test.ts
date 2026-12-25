@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
-import { readExcludes } from '../src/config.js';
-import { updateManifest } from '../src/init/manifest.js';
+import { parse as parseJsonc } from 'jsonc-parser';
+import { readConfig } from '../src/config.js';
+import { updateConfig, updateManifest } from '../src/init/manifest.js';
 import { configurePnpm, pnpmVersion } from '../src/init/pnpm.js';
 
 const modern = 'pnpm@12.14.0';
@@ -9,8 +10,8 @@ const old = 'pnpm@10.12.4';
 const version = '0.4.0';
 const scripts = { prepare: 'echo before', postinstall: 'echo after' };
 
-function update(pkg: object, migrate = false) {
-  return updateManifest(JSON.stringify({ packageManager: modern, ...pkg }), version, migrate);
+function update(pkg: object, migrate = false, autoInstall?: boolean) {
+  return updateManifest(JSON.stringify({ packageManager: modern, ...pkg }), version, migrate, 'native', autoInstall);
 }
 
 describe('project installation mode', () => {
@@ -26,13 +27,15 @@ describe('project installation mode', () => {
 
   it.each([modern, 'pnpm@12.14.0+sha512.1234', 'pnpm@12.29.0', 'pnpm@13.0.0'])(
     'leaves existing scripts and excludes intact on %s', packageManager => {
-      const { text, automatic } = update({ packageManager, scripts, rulekite: { exclude: ['dist/'] } });
+      const { text, automatic } = update({ packageManager, scripts });
       expect(automatic).toBe(true);
-      expect(JSON.parse(text)).toMatchObject({
-        scripts, devDependencies: { rulekite: version },
-        rulekite: { autoInstall: true, exclude: ['dist/'] },
-      });
-      expect(readExcludes(text)).toEqual(['dist/**']);
+      expect(JSON.parse(text)).toEqual({ packageManager, scripts, devDependencies: { rulekite: version } });
+      const before = '{\r\n  // Keep this\r\n  "files": { "exclude": ["dist/"] },\r\n}\r\n';
+      const after = updateConfig(before, automatic);
+      expect(after).toContain('// Keep this\r\n');
+      expect(parseJsonc(after)).toEqual({ hooks: { autoInstall: true }, files: { exclude: ['dist/'] } });
+      expect(readConfig(after).hooks.autoInstall).toBe(true);
+      expect(updateConfig(after, automatic)).toBe(after);
       expect(updateManifest(text, version).text).toBe(text);
     },
   );
@@ -41,6 +44,17 @@ describe('project installation mode', () => {
     const pkg = JSON.parse(update({}).text);
     expect(pkg).not.toHaveProperty('scripts');
     expect(pkg.devDependencies).toEqual({ rulekite: version });
+  });
+
+  it('retains explicit opt-outs unless the user requests automatic installation', () => {
+    const config = '{"hooks":{"autoInstall":false},"rules":{"max-file-lines":{"level":"warn"}}}';
+    const { autoInstall } = readConfig(config).hooks;
+    const result = update({}, false, autoInstall);
+    expect(result.automatic).toBe(false);
+    expect(updateConfig(config, result.automatic)).toBe(config);
+    const next = update({}, true, autoInstall);
+    expect(next.automatic).toBe(true);
+    expect(updateConfig(config, next.automatic)).toBe(config.replace('false', 'true'));
   });
 
   it('uses the invoking pnpm when no version is pinned', () => {
@@ -63,9 +77,11 @@ describe('project installation mode', () => {
     expect(compatible.automatic).toBe(false);
     expect(JSON.parse(compatible.text).scripts).toEqual(previous.scripts);
     const next = update(previous, true);
-    expect(JSON.parse(next.text)).toMatchObject({
-      devDependencies: { rulekite: version }, scripts, rulekite: { autoInstall: true },
+    expect(JSON.parse(next.text)).toEqual({
+      packageManager: modern, devDependencies: { rulekite: version }, scripts,
     });
+    expect(next.automatic).toBe(true);
+    expect(JSON.parse(updateConfig(undefined, next.automatic)).hooks.autoInstall).toBe(true);
     expect(next.dependenciesChanged).toBe(true);
     expect(updateManifest(next.text, version, true).text).toBe(next.text);
   });
@@ -78,9 +94,10 @@ describe('project installation mode', () => {
   it('rejects ambiguous or conflicting installers and invalid options', () => {
     expect(() => update({ scripts: { prepare: 'rulekite setup && echo done' } }, true)).toThrow(/prepare/);
     expect(() => update({ scripts: { postinstall: 'lefthook install' } })).toThrow(/postinstall/);
-    expect(() => update({ rulekite: { autoInstall: 'true' } })).toThrow(/boolean/);
+    expect(() => update({ rulekite: { autoInstall: true } })).toThrow(/package\.json.*rulekite\.jsonc/);
+    expect(() => readConfig('{"hooks":{"autoInstall":"true"}}')).toThrow(/boolean/);
     expect(() => update({ dependencies: { rulekite: '0.2.1' } })).toThrow(/devDependencies/);
-    expect(() => update({ rulekite: { autoInstall: true }, scripts: { prepare: 'rulekite setup' } })).toThrow(/migrate/);
+    expect(() => update({ scripts: { prepare: 'rulekite setup' } }, false, true)).toThrow(/migrate/);
   });
 });
 

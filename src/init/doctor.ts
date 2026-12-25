@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { readExcludes } from '../config.js';
+import { assertNoLegacyConfig, readConfig } from '../config.js';
 import { externalPlan, localCommandReady } from './external.js';
 import { integration, read } from './managers.js';
 import { inspectNativeHook, installHook, installedCli, repoRoot, skippedReason } from './setup.js';
@@ -8,15 +8,16 @@ function diagnose(fix: boolean) {
   repoRoot();
   const source = read('package.json');
   if (!source) throw new Error('Expected package.json at the Git root.');
-  readExcludes(source, 'package.json');
+  assertNoLegacyConfig(source, 'package.json');
   const pkg = JSON.parse(source);
-  const mode = integration(source);
+  const { autoInstall } = readConfig(read('rulekite.jsonc')).hooks;
+  const mode = integration(source, autoInstall);
   console.log('Pre-commit manager: ' + mode);
   if (!pkg.devDependencies?.rulekite && !pkg.dependencies?.rulekite) {
     throw new Error('RuleKite is not declared in this project. Run rulekite init.');
   }
   const version = installedCli();
-  if (!version) throw new Error('Install RuleKite 0.4.0 or later and the project development dependencies.');
+  if (!version) throw new Error('Install the project development dependencies and a local RuleKite release with rulekite.jsonc support.');
   console.log('Local RuleKite: ' + version);
 
   if (mode !== 'native') {

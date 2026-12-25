@@ -40,6 +40,9 @@ describe('init preview and confirmation', () => {
     const { status, output } = run(['init'], input);
     expect(status).toBe(0);
     expect(output).toContain('+++ b/package.json');
+    expect(output).toContain('+++ b/rulekite.jsonc');
+    expect(output).toContain('./node_modules/rulekite/schema.json');
+    expect(output).not.toContain('autoInstall');
     expect(output).not.toMatch(/lefthook/i);
     expect(output).toContain('Pre-commit manager: native');
     expect(output).toContain('+++ b/pnpm-workspace.yaml');
@@ -50,6 +53,34 @@ describe('init preview and confirmation', () => {
     expect(text('package.json')).toBe(original);
     expect(git('status', '--porcelain').toString()).toBe('?? package.json\n');
     expect(existsSync(file('.git/hooks/pre-commit'))).toBe(false);
+  });
+
+  it('hints at manual migration without rewriting the legacy manifest', () => {
+    const legacy = '{"rulekite":{"autoInstall":true}}';
+    write('package.json', legacy);
+    expect(run(['init'], 'yes\n')).toMatchObject({
+      status: 2, output: expect.stringMatching(/package\.json.*rulekite\.jsonc/),
+    });
+    expect(text('package.json')).toBe(legacy);
+    expect(existsSync(file('rulekite.jsonc'))).toBe(false);
+  });
+
+  it('leaves an existing JSONC config untouched when installation settings do not change', () => {
+    const source = '{\n  // Team limits\n  "rules": {"max-file-lines": {"options": {"max": 350}}},\n}\n';
+    write('rulekite.jsonc', source);
+    const result = run(['init', '--dry-run']);
+    expect(result.status).toBe(0);
+    expect(result.output).not.toContain('+++ b/rulekite.jsonc');
+    expect(text('rulekite.jsonc')).toBe(source);
+  });
+
+  it('refuses invalid configuration before offering to edit any files', () => {
+    write('rulekite.jsonc', '{"hooks":{"autoInstall":4}}');
+    const result = run(['init'], 'yes\n');
+    expect(result.status).toBe(2);
+    expect(result.output).not.toContain('Apply these changes?');
+    expect(text('package.json')).toBe(original);
+    expect(text('rulekite.jsonc')).toBe('{"hooks":{"autoInstall":4}}');
   });
 
   it('supports a non-interactive preview and an existing hidden config', () => {
@@ -113,6 +144,7 @@ describe('init preview and confirmation', () => {
     expect(result.output).toContain('Check node_modules');
     expect(text('package.json')).toBe(original);
     expect(text('pnpm-lock.yaml')).toBe(lock);
+    expect(existsSync(file('rulekite.jsonc'))).toBe(false);
     expect(existsSync(file('lefthook.yml'))).toBe(false);
     expect(existsSync(file('pnpm-workspace.yaml'))).toBe(false);
   });
@@ -132,6 +164,7 @@ describe('init preview and confirmation', () => {
     expect(result.output).toContain('Review lefthook.yml manually');
     expect(text('package.json')).toBe(source);
     expect(text('lefthook.yml').trim()).toBe('# edited');
+    expect(existsSync(file('rulekite.jsonc'))).toBe(false);
     expect(existsSync(file('pnpm-workspace.yaml'))).toBe(false);
   });
 });

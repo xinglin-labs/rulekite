@@ -46,12 +46,12 @@ function detect(source: string): Integration {
   return husky ? 'Husky' : lefthook ? 'Lefthook' : 'native';
 }
 
-export function integration(source: string): Integration {
+export function integration(source: string, autoInstall?: boolean): Integration {
   const mode = detect(source);
   if (mode === 'native') return mode;
   const pkg = JSON.parse(source);
   const scripts = [pkg.scripts?.prepare, pkg.scripts?.postinstall].join(' ');
-  if (pkg.rulekite?.autoInstall || /\brulekite\s+setup\b|rulekite\/setup/.test(scripts)) {
+  if (autoInstall || /\brulekite\s+setup\b|rulekite\/setup/.test(scripts)) {
     throw new Error('Keep ' + mode + ' as the only installer. Remove RuleKite automatic setup first.');
   }
   return mode;

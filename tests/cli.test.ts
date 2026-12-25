@@ -122,20 +122,90 @@ describe('check --staged', () => {
     expect(run()).toMatchObject({ status: 0, output: expect.stringContaining('0 staged') });
   });
 
-  it('uses the staged root manifest and built-in exclusions together', () => {
+  it('combines built-in, global and rule exclusions from the staged root file', () => {
     write('src/legacy/old.ts', 701);
     write('src/main.ts', 600);
     write('client.ts', '// @generated\n' + 'x\n'.repeat(600));
     write('vendor/library.js', 750);
-    write('package.json', '{"rulekite":{"exclude":["src/legacy/**","src/main.ts"]}}');
+    const config = `{
+      // Keep generated files out of the check.
+      "files": { "exclude": ["src/legacy/"] },
+      "rules": { "max-file-lines": { "exclude": ["src/main.ts"] } },
+    }`;
+    write('rulekite.jsonc', config);
     git('add', '.');
-    write('package.json', '{}');
+    write('rulekite.jsonc', '{}');
     expect(run(undefined, join(cwd, 'src'))).toMatchObject({
       status: 0, output: expect.stringContaining('0 staged'),
     });
-    git('add', 'package.json');
-    write('package.json', '{"rulekite":{"exclude":["src/**"]}}');
+    git('add', 'rulekite.jsonc');
+    write('rulekite.jsonc', config);
     expect(run().status).toBe(1);
+  });
+
+  it('honors an unchanged tracked configuration and ignores local and nested overrides', () => {
+    write('rulekite.jsonc', '{"rules":{"max-file-lines":{"options":{"max":2}}}}');
+    git('add', '.');
+    git('commit', '-qm', 'Configure the limit');
+    write('src/rulekite.jsonc', '{}');
+    write('src/small.ts', 2);
+    write('src/large.js', 3);
+    git('add', 'src');
+    write('rulekite.jsonc', '{}');
+    const result = run(undefined, join(cwd, 'src'));
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('RK001 (max-file-lines)');
+    expect(result.output).toContain('2-line limit');
+    expect(result.output).toContain('"src/large.js": 3 lines (+1)');
+    expect(result.output).not.toContain('src/small.ts');
+    git('rm', '--cached', '-q', 'rulekite.jsonc');
+    write('rulekite.jsonc', 'broken');
+    expect(run().status).toBe(0);
+  });
+
+  it('supports a higher limit, warnings and disabling the rule', () => {
+    write('main.ts', 601);
+    const check = (max: number, level: string) => {
+      write('rulekite.jsonc', JSON.stringify({ rules: { 'max-file-lines': { level, options: { max } } } }));
+      git('add', '.');
+      return run();
+    };
+    expect(check(601, 'error').status).toBe(0);
+    const warning = check(600, 'warn');
+    expect(warning.status).toBe(0);
+    expect(warning.output).toContain('RK001 (max-file-lines)');
+    expect(warning.output).toMatch(/warn/i);
+    expect(warning.output).toContain('601 lines (+1)');
+    expect(warning.output).not.toMatch(/Commit blocked|No violations/);
+    const off = check(1, 'off');
+    expect(off).toMatchObject({ status: 0, output: expect.stringContaining('0 staged') });
+    expect(off.output).not.toContain('RK001');
+  });
+
+  it('reports staged configuration errors even when there are no source files', () => {
+    write('rulekite.jsonc', '{"rules":{"max-file-lines":{"options":{"max":0}}}}');
+    git('add', '.');
+    write('rulekite.jsonc', '{}');
+    expect(run()).toMatchObject({ status: 2, output: expect.stringMatching(/rulekite.jsonc.*max-file-lines.options.max/) });
+  });
+
+  it('rejects symlinks in the index instead of following a local configuration file', () => {
+    const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd, env, input: 'config.json', encoding: 'utf8',
+    }).trim();
+    git('update-index', '--add', '--cacheinfo', '120000,' + oid + ',rulekite.jsonc');
+    expect(run()).toMatchObject({ status: 2, output: expect.stringContaining('rulekite.jsonc') });
+  });
+
+  it('requests manual migration of staged legacy settings even if a new config exists', () => {
+    write('package.json', '{"rulekite":{"exclude":["src/"]}}');
+    write('rulekite.jsonc', '{}');
+    git('add', '.');
+    write('package.json', '{}');
+    expect(run()).toMatchObject({ status: 2, output: expect.stringMatching(/package.json.*rulekite.jsonc/) });
+    git('add', 'package.json');
+    write('package.json', '{"rulekite":{"autoInstall":true}}');
+    expect(run().status).toBe(0);
   });
 
   it.each(['{', '{"rulekite":{"exclude":false}}', '{"rulekite":{"limit":999}}'])(

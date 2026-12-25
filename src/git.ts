@@ -19,14 +19,25 @@ function git(args: string[], input?: string): Buffer {
   }
 }
 
-export function stagedManifest(): string {
-  const entry = git([
-    'ls-files', '--stage', '--full-name', '-z', '--', ':(top,literal)package.json',
+export function stagedSettings() {
+  const raw = git([
+    'ls-files', '--stage', '--full-name', '-z', '--',
+    ':(top,literal)package.json', ':(top,literal)rulekite.jsonc',
   ]).toString();
-  if (!entry) return '{}';
-  const match = /^100(?:644|755) ([a-f0-9]+) 0\tpackage\.json\0$/.exec(entry);
-  if (!match) throw new Error('Expected a regular, resolved package.json in the Git index.');
-  return git(['cat-file', 'blob', match[1]!]).toString('utf8');
+  const entries: Entry[] = [];
+  for (const record of raw.split('\0')) {
+    if (!record) continue;
+    const match = /^100(?:644|755) ([a-f0-9]+) 0\t(package\.json|rulekite\.jsonc)$/.exec(record);
+    if (!match) throw new Error('Expected regular, resolved package.json and rulekite.jsonc files in the Git index.');
+    entries.push({ oid: match[1]!, path: match[2]! });
+  }
+  const settings: { manifest?: string; config?: string } = {};
+  for (const { path, source } of readBlobs(entries)) {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(source);
+    if (path === 'package.json') settings.manifest = text;
+    else settings.config = text;
+  }
+  return settings;
 }
 
 export function stagedFiles(): Entry[] {

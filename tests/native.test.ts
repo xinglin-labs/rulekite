@@ -27,6 +27,7 @@ function addPackage(message = 'local') {
   const path = 'node_modules/rulekite';
   mkdirSync(join(path, 'dist'), { recursive: true });
   writeFileSync(join(path, 'package.json'), pkg);
+  writeFileSync(join(path, 'schema.json'), '{}');
   writeFileSync(join(path, 'dist/cli.mjs'), [
     "if (process.argv.slice(2).join(' ') !== 'check --staged') process.exit(99);",
     'console.log(' + JSON.stringify(message) + ');',
@@ -130,6 +131,12 @@ describe('native hook ownership', () => {
   it('rejects a stale CLI when the project does not declare RuleKite', () => {
     writeFileSync('package.json', '{}');
     expect(() => setup()).toThrow(/not declared/);
+    expect(existsSync(hook)).toBe(false);
+  });
+
+  it('does not install a hook backed by a CLI that ignores rulekite.jsonc', () => {
+    rmSync('node_modules/rulekite/schema.json');
+    expect(() => installHook()).toThrow(/local rulekite/);
     expect(existsSync(hook)).toBe(false);
   });
 

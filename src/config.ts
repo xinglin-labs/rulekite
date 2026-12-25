@@ -1,3 +1,4 @@
+import { getNodeValue, parseTree, printParseErrorCode, type Node, type ParseError } from 'jsonc-parser';
 import picomatch from 'picomatch';
 
 const sourceFile = /\.(?:tsx?|jsx?|s?css)$/i;
@@ -11,7 +12,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-export function readExcludes(manifest: string, file = 'the staged package.json'): string[] {
+export function assertNoLegacyConfig(manifest: string, file = 'package.json'): void {
   let pkg: unknown;
   try {
     pkg = JSON.parse(manifest);
@@ -19,25 +20,96 @@ export function readExcludes(manifest: string, file = 'the staged package.json')
     throw new Error('Invalid JSON in ' + file + '.');
   }
   if (!isObject(pkg)) throw new Error('Expected an object in ' + file + '.');
-  const config = pkg.rulekite;
-  if (config === undefined) return [];
-  if (!isObject(config)) throw new Error('Expected rulekite to be an object in package.json.');
-  const unknown = Object.keys(config).find(key => key !== 'exclude' && key !== 'autoInstall');
-  if (unknown !== undefined) throw new Error('Unknown rulekite option: ' + JSON.stringify(unknown));
-  if (config.autoInstall !== undefined && typeof config.autoInstall !== 'boolean') {
-    throw new Error('Expected rulekite.autoInstall to be a boolean.');
+  if (Object.hasOwn(pkg, 'rulekite')) {
+    throw new Error('Move the top-level rulekite settings from package.json to rulekite.jsonc manually, then remove the old field.');
   }
-  const { exclude = [] } = config;
-  if (!Array.isArray(exclude) || !exclude.every(p => typeof p === 'string' && p.trim())) {
-    throw new Error('Expected rulekite.exclude to be an array of non-empty strings.');
+}
+
+function invalid(message: string): never {
+  throw new Error('Invalid rulekite.jsonc: ' + message);
+}
+
+function rejectDuplicateKeys(node: Node): void {
+  if (node.type !== 'object') return;
+  const keys = new Set<string>();
+  for (const property of node.children ?? []) {
+    const [key, value] = property.children!;
+    const name: string = key!.value;
+    if (keys.has(name)) invalid('duplicate property ' + JSON.stringify(name) + '.');
+    keys.add(name);
+    rejectDuplicateKeys(value!);
   }
-  return exclude.map(pattern => {
+}
+
+function parseConfig(text: string): unknown {
+  const errors: ParseError[] = [];
+  const source = text.replace(/^\uFEFF/, '');
+  const root = parseTree(source, errors, { allowTrailingComma: true });
+  const error = errors[0];
+  if (error) {
+    const line = source.slice(0, error.offset).split(/\r\n?|\n/).length;
+    invalid(printParseErrorCode(error.error) + ' on line ' + line + '.');
+  }
+  if (!root) invalid('expected an object.');
+  rejectDuplicateKeys(root);
+  return getNodeValue(root);
+}
+
+function section(value: unknown, path: string, keys: string[]): Record<string, unknown> {
+  if (value === undefined) return {};
+  if (!isObject(value)) invalid((path || 'root') + ' must be an object.');
+  const unknown = Object.keys(value).find(key => !keys.includes(key));
+  if (unknown !== undefined) {
+    invalid('unknown option ' + JSON.stringify(path ? path + '.' + unknown : unknown) + '.');
+  }
+  return value;
+}
+
+function exclusions(value: unknown, path: string): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) invalid(path + ' must be an array of repository-relative paths.');
+  return value.map(pattern => {
+    if (typeof pattern !== 'string' || !pattern.trim()) invalid(path + ' requires non-empty strings.');
     const relative = pattern.replace(/^\.\//, '');
-    if (!relative || /^[!\/]|^[A-Za-z]:|\\/.test(relative) || relative.split('/').includes('..')) {
-      throw new Error('Expected a repository-relative exclusion: ' + JSON.stringify(pattern));
+    if (!relative || /^[!/]|^[A-Za-z]:|\\/.test(relative) || relative.split('/').includes('..')) {
+      invalid(path + ' requires repository-relative paths. Received ' + JSON.stringify(pattern) + '.');
     }
     return relative.endsWith('/') ? relative + '**' : relative;
   });
+}
+
+export type Level = 'off' | 'warn' | 'error';
+
+interface Config {
+  hooks: { autoInstall?: boolean };
+  files: { exclude: string[] };
+  rules: {
+    'max-file-lines': { level: Level; exclude: string[]; options: { max: number } };
+  };
+}
+
+export function readConfig(source?: string): Config {
+  const config = section(source === undefined ? {} : parseConfig(source), '', ['$schema', 'hooks', 'files', 'rules']);
+  if (config.$schema !== undefined && typeof config.$schema !== 'string') invalid('$schema must be a string.');
+  const { autoInstall } = section(config.hooks, 'hooks', ['autoInstall']);
+  if (autoInstall !== undefined && typeof autoInstall !== 'boolean') invalid('hooks.autoInstall must be a boolean.');
+  const files = section(config.files, 'files', ['exclude']);
+  const rules = section(config.rules, 'rules', ['max-file-lines']);
+  const path = 'rules.max-file-lines';
+  const rule = section(rules['max-file-lines'], path, ['level', 'exclude', 'options']);
+  const { level = 'error' } = rule;
+  if (level !== 'off' && level !== 'warn' && level !== 'error') invalid(path + '.level must be off, warn or error.');
+  const { max = 500 } = section(rule.options, path + '.options', ['max']);
+  if (typeof max !== 'number' || !Number.isInteger(max) || max < 1) {
+    invalid(path + '.options.max must be a positive integer.');
+  }
+  return {
+    hooks: { autoInstall },
+    files: { exclude: exclusions(files.exclude, 'files.exclude') },
+    rules: {
+      'max-file-lines': { level, exclude: exclusions(rule.exclude, path + '.exclude'), options: { max } },
+    },
+  };
 }
 
 export function isSourceFile(path: string): boolean {

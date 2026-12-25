@@ -1,5 +1,5 @@
-import { createFilter, isGenerated, readExcludes } from '../config.js';
-import { readBlobs, stagedFiles, stagedManifest } from '../git.js';
+import { assertNoLegacyConfig, isGenerated, readConfig, type Level } from '../config.js';
+import { readBlobs, stagedFiles, stagedSettings } from '../git.js';
 import { report } from '../reporter.js';
 import { maxFileLines } from './max-file-lines.js';
 
@@ -10,6 +10,8 @@ interface SourceFile {
 
 interface RuleInfo {
   id: string;
+  name: string;
+  level: Exclude<Level, 'off'>;
   summary: string;
   guidance: string;
 }
@@ -26,12 +28,18 @@ interface Finding {
 
 export interface CheckResult {
   checked: number;
-  failures: (RuleInfo & { findings: Finding[] })[];
+  violations: (RuleInfo & { findings: Finding[] })[];
 }
 
-const rules: readonly FileRule[] = [maxFileLines];
+function enabledRules(config: ReturnType<typeof readConfig>): FileRule[] {
+  const { level, exclude, options } = config.rules['max-file-lines'];
+  if (level === 'off') return [];
+  return [maxFileLines(options.max, level, [...config.files.exclude, ...exclude])];
+}
 
-export function runRules(files: Iterable<SourceFile>, active = rules): CheckResult {
+export function runRules(
+  files: Iterable<SourceFile>, active: readonly FileRule[] = enabledRules(readConfig()),
+): CheckResult {
   const groups = active.map(rule => ({
     rule,
     findings: [] as Finding[],
@@ -49,15 +57,19 @@ export function runRules(files: Iterable<SourceFile>, active = rules): CheckResu
     }
     if (matched) checked++;
   }
-  const failures = groups
+  const violations = groups
     .filter(group => group.findings.length)
-    .map(({ rule: { id, summary, guidance }, findings }) => ({ id, summary, guidance, findings }));
-  return { checked, failures };
+    .map(({ rule: { id, name, level, summary, guidance }, findings }) =>
+      ({ id, name, level, summary, guidance, findings }));
+  return { checked, violations };
 }
 
 export function checkStaged(): number {
-  // Filter paths before asking Git for blobs. Each matching file is read only once.
-  const include = createFilter(readExcludes(stagedManifest()), path => rules.some(rule => rule.matches(path)));
-  const entries = stagedFiles().filter(entry => include(entry.path));
-  return report(runRules(readBlobs(entries)));
+  const { manifest, config } = stagedSettings();
+  if (manifest !== undefined) assertNoLegacyConfig(manifest);
+  const rules = enabledRules(readConfig(config));
+  // Skip excluded files before loading their staged contents.
+  if (!rules.length) return report({ checked: 0, violations: [] });
+  const entries = stagedFiles().filter(entry => rules.some(rule => rule.matches(entry.path)));
+  return report(runRules(readBlobs(entries), rules));
 }

@@ -16,11 +16,12 @@ describe('RK001 physical lines', () => {
   });
 
   it('allows 500 lines with or without the final terminator', () => {
+    const rule = maxFileLines(500, 'error', []);
     for (const ending of ['', '\r\n', '\n']) {
       const source = Buffer.from('a\n'.repeat(499) + 'b' + ending);
-      expect(maxFileLines.check({ path: 'app.ts', source })).toEqual([]);
+      expect(rule.check({ path: 'app.ts', source })).toEqual([]);
       const extra = Buffer.concat([source, Buffer.from(ending ? '\n' : '\n\n')]);
-      expect(maxFileLines.check({ path: 'app.ts', source: extra })).toEqual(['501 lines (+1)']);
+      expect(rule.check({ path: 'app.ts', source: extra })).toEqual(['501 lines (+1)']);
     }
   });
 });

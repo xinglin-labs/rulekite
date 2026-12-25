@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createFilter, isGenerated, readExcludes } from '../src/config.js';
+import { createFilter, isGenerated, readConfig } from '../src/config.js';
 
 describe('file selection', () => {
   const include = createFilter([]);
@@ -18,10 +18,10 @@ describe('file selection', () => {
   });
 
   it('combines project exclusions with built-in exclusions', () => {
-    const exclude = readExcludes(JSON.stringify({
-      rulekite: { exclude: ['src/old/', './ui/Panel.tsx', 'tools/**'] },
+    const config = readConfig(JSON.stringify({
+      files: { exclude: ['src/old/', './ui/Panel.tsx', 'tools/**'] },
     }));
-    const check = createFilter(exclude);
+    const check = createFilter(config.files.exclude);
     expect(check('src/old/deep/test.ts')).toBe(false);
     expect(check('ui/Panel.tsx')).toBe(false);
     expect(check('ui/Other.tsx')).toBe(true);
@@ -40,7 +40,7 @@ describe('file selection', () => {
   const invalid = [null, 'abc', [false], [''], ['../src'], ['/src'], ['!foo.ts']];
   it.each(invalid.map(value => ({ value })))(
     'rejects invalid exclusions in case %#', ({ value }) => {
-      expect(() => readExcludes(JSON.stringify({ rulekite: { exclude: value } }))).toThrow();
+      expect(() => readConfig(JSON.stringify({ files: { exclude: value } }))).toThrow();
     },
   );
 
@@ -53,5 +53,32 @@ describe('file selection', () => {
   it('does not infer generation from a string or a later comment', () => {
     expect(isGenerated(Buffer.from('const message = "@generated";\n// @generated'))).toBe(false);
     expect(isGenerated(Buffer.from('// Test the auto-generated API client.'))).toBe(false);
+  });
+});
+
+describe('rulekite.jsonc', () => {
+  it('defaults missing settings and allows schema hints, comments, a BOM and trailing commas', () => {
+    const defaults = readConfig();
+    expect(defaults.rules['max-file-lines']).toEqual({ level: 'error', exclude: [], options: { max: 500 } });
+    expect(readConfig('\uFEFF{ "$schema": "./schema.json", /* default */ "rules": {}, }')).toEqual(defaults);
+    expect(readConfig('{"rules":{"max-file-lines":{"options":{}}}}')).toEqual(defaults);
+  });
+
+  it.each(['', 'null', '[]', '/* no object */', '{"hooks":', '{"$schema":1}', '{"files":false}',
+    '{"rules":{"RK001":{}}}', '{"other":{}}', '{"hooks":{"autoInstall":null}}', '{"rules":{},"rules":{}}',
+    '{"rules":{"max-file-lines":{"level":"off","level":"warn"}}}', '{"__proto__":{"rules":{}}}',
+  ])('rejects invalid or ambiguous configuration %#', source => {
+    expect(() => readConfig(source)).toThrow(/rulekite\.jsonc/);
+  });
+
+  it.each([null, 'warn', { level: 'warning' }, { level: null }, { max: 5 }, { enabled: true },
+    { exclude: [false] }, { exclude: ['./'] }, { options: null }, { options: { limit: 10 } },
+  ])('rejects invalid rule declarations %#', rule => {
+    expect(() => readConfig(JSON.stringify({ rules: { 'max-file-lines': rule } }))).toThrow(/max-file-lines/);
+  });
+
+  it.each([0, -1, 1.5, null, false, '500'])('rejects invalid max %j even for a disabled rule', max => {
+    const rule = { level: 'off', options: { max } };
+    expect(() => readConfig(JSON.stringify({ rules: { 'max-file-lines': rule } }))).toThrow(/positive integer/);
   });
 });

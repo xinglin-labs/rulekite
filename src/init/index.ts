@@ -2,9 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { unlinkSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { createTwoFilesPatch } from 'diff';
+import { readConfig } from '../config.js';
 import { externalPlan, localCommandReady } from './external.js';
 import { integration, read } from './managers.js';
-import { managers, updateManifest, type Manager } from './manifest.js';
+import { managers, updateConfig, updateManifest, type Manager } from './manifest.js';
 import { configurePnpm, pnpmVersion } from './pnpm.js';
 import { inspectNativeHook, installedCli, installHook, preCommitPath, repoRoot, skippedReason } from './setup.js';
 
@@ -18,13 +19,19 @@ function plan(version: string, migrate: boolean) {
   const root = repoRoot();
   const manifest = read('package.json');
   if (manifest === undefined) throw new Error('A package.json is required at the repository root.');
-  const mode = integration(manifest);
-  const { text, manager, dependenciesChanged, packageManager, automatic } = updateManifest(manifest, version, migrate, mode);
+  const config = read('rulekite.jsonc');
+  const { autoInstall } = readConfig(config).hooks;
+  const mode = integration(manifest, autoInstall);
+  const { text, manager, dependenciesChanged, packageManager, automatic } =
+    updateManifest(manifest, version, migrate, mode, autoInstall);
   const native = mode === 'native' ? inspectNativeHook() : undefined;
   if (native?.state === 'conflict') {
     throw new Error(native.message + '. Keep your hook and add "' + managers[manager].check + '" manually.');
   }
-  const files: Edit[] = [{ path: 'package.json', before: manifest, after: text }];
+  const files: Edit[] = [
+    { path: 'package.json', before: manifest, after: text },
+    { path: 'rulekite.jsonc', before: config, after: updateConfig(config, automatic) },
+  ];
   const external = mode === 'native' ? undefined : externalPlan(mode);
   if (external) files.push(external.edit);
   if (manager === 'pnpm') {
@@ -132,8 +139,12 @@ export async function init(version: string, preview: boolean, migrate = false): 
         execFileSync(manager, args, { stdio: 'inherit' });
       }
     }
-    if (!installedCli()) throw new Error('Install RuleKite 0.4.0 or later to use this initializer.');
-    if (integration(read('package.json') ?? '') !== mode) throw new Error('Hook manager changed during installation.');
+    if (!installedCli()) throw new Error('Install a local RuleKite release with rulekite.jsonc support before running init.');
+    const { autoInstall } = readConfig(read('rulekite.jsonc')).hooks;
+    if ((autoInstall === true) !== proposed.automatic) throw new Error('RuleKite installer changed during installation.');
+    if (integration(read('package.json') ?? '', autoInstall) !== mode) {
+      throw new Error('Hook manager changed during installation.');
+    }
     if (mode === 'native') installHook();
     else {
       if (!localCommandReady()) throw new Error('The local RuleKite command is missing. Reinstall dependencies.');

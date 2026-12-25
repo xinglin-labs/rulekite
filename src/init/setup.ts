@@ -126,6 +126,8 @@ export function installedCli(): string | undefined {
     throw new Error('Unexpected package at ' + path);
   }
   const version = pkg.version as string;
+  // Older packages have a CLI but ignore rulekite.jsonc.
+  if (!lstatSync('node_modules/rulekite/schema.json', { throwIfNoEntry: false })?.isFile()) return;
   if (version && !/^0\.[0-3]\./.test(version) && lstatSync(cli, { throwIfNoEntry: false })?.isFile()) {
     return version;
   }

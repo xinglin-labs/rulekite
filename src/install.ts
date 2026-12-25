@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertNoLegacyConfig, readConfig } from './config.js';
 import { hasExternalManager, read } from './init/managers.js';
 import { installHook, skippedReason } from './init/setup.js';
 
@@ -16,10 +17,19 @@ function installForConsumer() {
   const source = read(join(root, 'package.json'));
   if (source === undefined) return;
   const pkg = JSON.parse(source);
-  if (!pkg.devDependencies?.rulekite || pkg.rulekite?.autoInstall !== true) return;
+  if (!pkg.devDependencies?.rulekite) return;
+  // Until the project explicitly opts in, configuration errors should not
+  // prevent installing the package needed to diagnose them.
+  try {
+    assertNoLegacyConfig(source, 'package.json');
+    if (readConfig(read(join(root, 'rulekite.jsonc'))).hooks.autoInstall !== true) return;
+  } catch (error) {
+    console.warn('RuleKite: skipping automatic setup. ' + (error instanceof Error ? error.message : String(error)));
+    return;
+  }
 
   process.chdir(root);
-  if (hasExternalManager()) throw new Error('Disable rulekite.autoInstall for external managers.');
+  if (hasExternalManager()) throw new Error('Disable hooks.autoInstall in rulekite.jsonc for external managers.');
   installHook();
 }
 

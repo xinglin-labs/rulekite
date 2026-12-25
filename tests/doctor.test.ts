@@ -57,6 +57,29 @@ describe('doctor', () => {
     expect(read('package.json')).toBe(JSON.stringify(local));
   });
 
+  it('checks the working copy of rulekite.jsonc even when a different config is staged', () => {
+    write('rulekite.jsonc', '{}');
+    git('add', 'rulekite.jsonc');
+    const invalid = '{"rules":{"max-file-lines":{"options":{"max":0}}}}';
+    write('rulekite.jsonc', invalid);
+    expect(run(['doctor', '--fix']).status).toBe(1);
+    expect(existsSync(path(hook))).toBe(false);
+    expect(read('rulekite.jsonc')).toBe(invalid);
+    write('rulekite.jsonc', '{"rules":{"max-file-lines":{"options":{"max":50}}}}');
+    expect(run(['doctor', '--fix']).status).toBe(0);
+  });
+
+  it('refuses legacy root configuration without migrating it', () => {
+    const pkg = { ...local, rulekite: { exclude: ['generated/'] } };
+    manifest(pkg);
+    expect(run(['doctor', '--fix'])).toMatchObject({
+      status: 1, output: expect.stringMatching(/package\.json.*rulekite\.jsonc/),
+    });
+    expect(read('package.json')).toBe(JSON.stringify(pkg));
+    expect(existsSync(path('rulekite.jsonc'))).toBe(false);
+    expect(existsSync(path(hook))).toBe(false);
+  });
+
   it.each([['init', '--fix'], ['doctor', '--staged'], ['check', '--staged', '--fix'],
     ['doctor', '--auto-install'], ['doctor', '--dry-run'], ['setup', '--fix']])(
     'rejects invalid CLI combinations %#', (...args) => {
@@ -70,7 +93,7 @@ describe('doctor', () => {
       if (scenario === 'custom') write(hook, 'echo custom\n');
       if (scenario === 'path') git('config', 'core.hooksPath', '.custom');
       if (scenario === 'event') git('config', 'hook.other.event', 'pre-commit');
-      if (scenario === 'invalid') manifest({ ...local, rulekite: { exclude: ['../'] } });
+      if (scenario === 'invalid') write('rulekite.jsonc', '{"files":{"exclude":["../"]}}');
       if (scenario === 'undeclared') manifest({});
       if (scenario === 'missing') rmSync(path('node_modules/rulekite'), { recursive: true });
       const options = scenario === 'disabled' ? { RULEKITE: '0' } : scenario === 'ci' ? { CI: 'true' } : {};
@@ -133,6 +156,16 @@ describe('existing pre-commit managers', () => {
     expect(existsSync(path(hook))).toBe(false);
   });
 
+  it('rejects competing automatic installation in the working config before editing a Husky hook', () => {
+    manifest({ ...local, scripts: { prepare: 'husky' } });
+    mkdirSync(path('.husky'));
+    write('rulekite.jsonc', '{"hooks":{"autoInstall":true}}');
+    expect(run(['init']).status).toBe(2);
+    expect(run(['doctor', '--fix']).status).toBe(1);
+    expect(existsSync(path(husky))).toBe(false);
+    expect(existsSync(path(hook))).toBe(false);
+  });
+
   it('never enables a second installer when using an external manager', () => {
     manifest({ ...local, packageManager: 'pnpm@12.14.0', scripts: { prepare: 'husky' } });
     mkdirSync(path('.husky'));
@@ -141,6 +174,7 @@ describe('existing pre-commit managers', () => {
     expect(run(['init']).status).toBe(0);
     expect(read(husky)).toBe(command + '\n');
     expect(read('package.json')).not.toContain('autoInstall');
+    expect(JSON.parse(read('rulekite.jsonc'))).toEqual({ $schema: './node_modules/rulekite/schema.json' });
     expect(read('pnpm-workspace.yaml')).toBe('allowBuilds:\n  rulekite: false\n');
   });
 });

@@ -14,8 +14,8 @@ const config = 'pre-commit:\n  jobs:\n    - run: pnpm exec rulekite check --stag
 const hook = '.git/hooks/pre-commit';
 const manifest = {
   devDependencies: { rulekite: '0.4.0' },
-  rulekite: { autoInstall: true },
 };
+const optIn = '{\n  // Enable the native hook\n  "hooks": { "autoInstall": true },\n}\n';
 let repo: string;
 const file = (path: string) => join(repo, path);
 const read = (path: string) => readFileSync(file(path), 'utf8');
@@ -38,6 +38,7 @@ beforeEach(() => {
   repo = mkdtempSync(join(tmpdir(), 'rulekite consumer-'));
   git('init', '-q');
   write('package.json', JSON.stringify(manifest));
+  write('rulekite.jsonc', optIn);
   mkdirSync(file('node_modules'));
   symlinkSync(root, file('node_modules/rulekite'), 'junction');
 });
@@ -52,14 +53,32 @@ describe('automatic installation scope', () => {
     expect(existsSync(file(hook))).toBe(false);
   });
 
-  it.each([
-    { devDependencies: manifest.devDependencies },
-    { ...manifest, rulekite: { autoInstall: false } },
-    { ...manifest, rulekite: { autoInstall: 'true' } },
-    { ...manifest, devDependencies: { lefthook: '2.3.3' } },
-  ])('requires explicit opt-in and direct development dependency %#', pkg => {
-    write('package.json', JSON.stringify(pkg));
+  it.each([undefined, '{}', '{"hooks":{"autoInstall":false}}'])('requires explicit opt-in %#', value => {
+    if (value === undefined) rmSync(file('rulekite.jsonc'));
+    else write('rulekite.jsonc', value);
+    expect(run()).toEqual({ status: 0, output: '' });
+    expect(existsSync(file(hook))).toBe(false);
+  });
+
+  it('requires a direct development dependency', () => {
+    write('package.json', JSON.stringify({ devDependencies: { lefthook: '2.3.3' } }));
     expect(run().status).toBe(0);
+    expect(existsSync(file(hook))).toBe(false);
+  });
+
+  it.each(['{', '{"hooks":{"autoInstall":"true"}}'])('warns without installing on invalid config %#', value => {
+    write('rulekite.jsonc', value);
+    expect(run()).toMatchObject({ status: 0, output: expect.stringContaining('skipping automatic setup') });
+    expect(existsSync(file(hook))).toBe(false);
+  });
+
+  it('requests manual migration without applying legacy settings or breaking dependency installation', () => {
+    const pkg = JSON.stringify({ ...manifest, rulekite: { autoInstall: true } });
+    write('package.json', pkg);
+    rmSync(file('rulekite.jsonc'));
+    expect(run()).toMatchObject({ status: 0, output: expect.stringMatching(/package\.json.*rulekite\.jsonc/) });
+    expect(read('package.json')).toBe(pkg);
+    expect(existsSync(file('rulekite.jsonc'))).toBe(false);
     expect(existsSync(file(hook))).toBe(false);
   });
 
@@ -87,6 +106,7 @@ describe('strict installation', () => {
     expect(read(hook)).toBe(initial);
     expect(existsSync(file('lefthook.yml'))).toBe(false);
     expect(read('package.json')).toBe(JSON.stringify(manifest));
+    expect(read('rulekite.jsonc')).toBe(optIn);
   });
 
   it.each(['lefthook.yml', '.lefthook.yaml', '.husky'])('refuses a competing installer with %s', path => {
@@ -100,11 +120,13 @@ describe('strict installation', () => {
   it('fails when the local CLI is missing', () => {
     const incomplete = join(repo, 'node_modules/incomplete');
     mkdirSync(join(incomplete, 'dist'), { recursive: true });
+    write('node_modules/incomplete/schema.json', '{}');
     write('node_modules/incomplete/package.json', '{"name":"rulekite","version":"0.4.0","type":"module"}');
     rmSync(file('node_modules/rulekite'), { recursive: true });
     renameSync(incomplete, file('node_modules/rulekite'));
     const script = file('node_modules/rulekite/dist/install.mjs');
     writeFileSync(script, readFileSync(installer));
+    symlinkSync(join(root, 'node_modules'), file('node_modules/rulekite/node_modules'), 'junction');
     const result = spawnSync(process.execPath, [script], { cwd: repo, env: env(), encoding: 'utf8' });
     expect(result.status).toBe(2);
     expect(result.stderr).toMatch(/local rulekite/i);

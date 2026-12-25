@@ -22,8 +22,11 @@ export function readExcludes(manifest: string, file = 'the staged package.json')
   const config = pkg.rulekite;
   if (config === undefined) return [];
   if (!isObject(config)) throw new Error('Expected rulekite to be an object in package.json.');
-  const unknown = Object.keys(config).find(key => key !== 'exclude');
+  const unknown = Object.keys(config).find(key => key !== 'exclude' && key !== 'autoInstall');
   if (unknown !== undefined) throw new Error('Unknown rulekite option: ' + JSON.stringify(unknown));
+  if (config.autoInstall !== undefined && typeof config.autoInstall !== 'boolean') {
+    throw new Error('Expected rulekite.autoInstall to be a boolean.');
+  }
   const { exclude = [] } = config;
   if (!Array.isArray(exclude) || !exclude.every(p => typeof p === 'string' && p.trim())) {
     throw new Error('Expected rulekite.exclude to be an array of non-empty strings.');

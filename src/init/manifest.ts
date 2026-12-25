@@ -1,5 +1,6 @@
 import { applyEdits, modify } from 'jsonc-parser';
 import { existsSync } from 'node:fs';
+import { pnpmVersion } from './pnpm.js';
 import { readExcludes } from '../config.js';
 
 export const managers = {
@@ -31,7 +32,7 @@ function detectManager(declared: unknown): Manager {
 // A production-only install may omit both development binaries before prepare even starts.
 const prepare = 'node -e "if (require(\'fs\').existsSync(\'node_modules/rulekite\')) import(\'rulekite/setup\')"';
 
-function setField(text: string, path: string[], value: string) {
+function setField(text: string, path: string[], value: string | boolean | undefined) {
   const indent = text.match(/\n([ \t]+)"/)?.[1] ?? '  ';
   const formattingOptions = {
     insertSpaces: !indent.includes('\t'),
@@ -41,7 +42,7 @@ function setField(text: string, path: string[], value: string) {
   return applyEdits(text, modify(text, path, value, { formattingOptions }));
 }
 
-export function updateManifest(source: string, version: string) {
+export function updateManifest(source: string, version: string, migrate = false) {
   readExcludes(source, 'package.json');
   const pkg = JSON.parse(source);
   const manager = detectManager(pkg.packageManager);
@@ -62,8 +63,33 @@ export function updateManifest(source: string, version: string) {
     throw new Error('Another hook manager is configured. Add the staged check to it manually.');
   }
 
+  const current = old.trim();
+  const suffix = [prepare, 'rulekite setup'].find(script =>
+    current === script || current.endsWith(' && ' + script));
+  const prefix = suffix ? current.slice(0, -suffix.length).replace(/\s*&&\s*$/, '') : current;
+  const packageManager: string | undefined = pkg.packageManager;
+  const pnpm = pnpmVersion(packageManager);
+  const automatic = migrate || pkg.rulekite?.autoInstall === true ||
+    (manager === 'pnpm' && !suffix && pkg.rulekite?.autoInstall !== false && pnpm.selectiveCache);
+  if (automatic && (manager !== 'pnpm' || pnpm.major < 10)) {
+    throw new Error('Automatic installation requires pnpm 10 or newer. Check packageManager or run via pnpm dlx.');
+  }
+  if (automatic && suffix && !migrate) {
+    throw new Error('Both hook installers are configured. Run init --auto-install to migrate scripts.prepare.');
+  }
+  if (automatic && (pkg.dependencies?.rulekite || pkg.dependencies?.lefthook)) {
+    throw new Error('Automatic installation requires rulekite and lefthook in devDependencies only.');
+  }
+  if (/\brulekite\b|\blefthook\s+install\b/.test(prefix) ||
+      ((!automatic || suffix) && /[\r\n#]|[;&|\\]$/.test(prefix))) {
+    throw new Error('Cannot safely merge scripts.prepare. Review the existing hook setup.');
+  }
+  if (automatic && /\brulekite\s+setup\b|rulekite\/setup|\blefthook\s+install\b/.test(pkg.scripts?.postinstall ?? '')) {
+    throw new Error('Review the hook installer in scripts.postinstall before enabling automatic setup.');
+  }
+
   let text = source;
-  if (!deps.rulekite || /^[~^]?0\.1\.\d+$/.test(deps.rulekite)) {
+  if (!deps.rulekite || /^[~^]?0\.[12]\.\d+$/.test(deps.rulekite)) {
     const section = pkg.dependencies?.rulekite ? 'dependencies' : 'devDependencies';
     text = setField(text, [section, 'rulekite'], version);
   }
@@ -71,15 +97,11 @@ export function updateManifest(source: string, version: string) {
     text = setField(text, ['devDependencies', 'lefthook'], '2.3.3');
   }
   const dependenciesChanged = text !== source;
-  const current = old.trim();
-  const suffix = [prepare, 'rulekite setup'].find(script =>
-    current === script || current.endsWith(' && ' + script));
-  const prefix = suffix ? current.slice(0, -suffix.length).replace(/\s*&&\s*$/, '') : current;
-  if (/[\r\n#]|[;&|\\]$|\brulekite\b|\blefthook\s+install\b/.test(prefix)) {
-    throw new Error('Cannot safely extend scripts.prepare. Review it and add rulekite setup manually.');
-  }
-  if (!suffix) {
+  if (automatic) {
+    if (suffix) text = setField(text, ['scripts', 'prepare'], prefix || undefined);
+    if (pkg.rulekite?.autoInstall !== true) text = setField(text, ['rulekite', 'autoInstall'], true);
+  } else if (!suffix) {
     text = setField(text, ['scripts', 'prepare'], current ? old + ' && ' + prepare : prepare);
   }
-  return { text, manager, dependenciesChanged, packageManager: pkg.packageManager as string | undefined };
+  return { text, manager, dependenciesChanged, packageManager, automatic };
 }

@@ -1,15 +1,15 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { devNull, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { configurePnpm } from '../src/init/pnpm.js';
 
 const bin = fileURLToPath(new URL('../dist/cli.mjs', import.meta.url));
 const base = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
-const env = { ...base, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1',
+const env = { ...base, GIT_CONFIG_GLOBAL: '', GIT_CONFIG_NOSYSTEM: '1',
   CI: '', NODE_ENV: 'development', LEFTHOOK: '', npm_config_user_agent: 'pnpm/11.9.0' };
 let cwd: string;
 const file = (path: string) => join(cwd, path);
@@ -28,6 +28,7 @@ function run(args = ['init'], input = '', options = {}) {
 
 beforeEach(() => {
   cwd = mkdtempSync(join(tmpdir(), 'rulekite-init-'));
+  env.GIT_CONFIG_GLOBAL = file('empty.gitconfig');
   git('init', '-q');
   write('package.json', original);
 });
@@ -100,9 +101,13 @@ describe('init preview and confirmation', () => {
   it('restores the files and lock after a failed installation', () => {
     const lock = 'existing lock\n';
     write('pnpm-lock.yaml', lock);
-    write('pnpm', '#!/bin/sh\necho changed > pnpm-lock.yaml\nexit 1\n');
-    execFileSync('chmod', ['+x', file('pnpm')]);
-    const result = run(['init'], 'yes\n', { PATH: cwd + ':' + process.env.PATH });
+    if (process.platform === 'win32') {
+      write('pnpm.cmd', '@echo changed > pnpm-lock.yaml\r\n@exit /b 1\r\n');
+    } else {
+      write('pnpm', '#!/bin/sh\necho changed > pnpm-lock.yaml\nexit 1\n');
+      chmodSync(file('pnpm'), 0o755);
+    }
+    const result = run(['init'], 'yes\n', { PATH: cwd + delimiter + process.env.PATH });
     expect(result.status).toBe(2);
     expect(result.output).toContain('Check node_modules');
     expect(text('package.json')).toBe(original);
@@ -112,12 +117,12 @@ describe('init preview and confirmation', () => {
   });
 
   it('rolls back after hook installation fails and keeps concurrent edits', () => {
-    const source = '{"devDependencies":{"rulekite":"0.2.0","lefthook":"2.3.3"}}\n';
+    const source = '{"devDependencies":{"rulekite":"0.3.0","lefthook":"2.3.3"}}\n';
     write('package.json', source);
     mkdirSync(file('node_modules/lefthook/bin'), { recursive: true });
     mkdirSync(file('node_modules/rulekite'));
     write('node_modules/lefthook/package.json', '{"name":"lefthook","version":"2.3.3"}');
-    write('node_modules/rulekite/package.json', '{"name":"rulekite","version":"0.2.0"}');
+    write('node_modules/rulekite/package.json', '{"name":"rulekite","version":"0.3.0"}');
     write('node_modules/lefthook/bin/index.js', [
       'if (process.argv[2] === "install") {',
       '  require("node:fs").writeFileSync("lefthook.yml", "# edited");',
@@ -145,12 +150,12 @@ describe('conflict handling and hook protection', () => {
     },
   );
 
-  it.each(['modified', 'non-executable'])('preserves a %s hook with a Lefthook marker', kind => {
+  it.each(process.platform === 'win32' ? ['modified'] : ['modified', 'non-executable'])('preserves a %s hook with a Lefthook marker', kind => {
     const path = '.git/hooks/pre-commit';
     const script = '#!/bin/sh\ncall_lefthook()\n{\n  echo test\n}\ncall_lefthook run "pre-commit" "$@"\n';
     const source = kind === 'modified' ? script + 'echo custom\n' : script;
     write(path, source);
-    execFileSync('chmod', [kind === 'modified' ? '755' : '644', file(path)]);
+    chmodSync(file(path), kind === 'modified' ? 0o755 : 0o644);
     expect(run(['init', '--dry-run']).status).toBe(2);
     expect(run(['setup']).output).toContain('Preserving existing hooks');
     expect(text(path)).toBe(source);
@@ -161,7 +166,10 @@ describe('conflict handling and hook protection', () => {
       if (scenario === '.husky') mkdirSync(file('.husky'));
       if (scenario === 'custom') write('.git/hooks/pre-commit', '#!/bin/sh\necho keep\n');
       if (scenario === 'hooksPath') git('config', 'core.hooksPath', '.my-hooks');
-      if (scenario === 'symlink') symlinkSync('package.json', file('lefthook.yml'));
+      if (scenario === 'symlink') {
+        mkdirSync(file('linked'));
+        symlinkSync(file('linked'), file('lefthook.yml'), 'junction');
+      }
       if (scenario === 'invalid') write('lefthook.yml', 'pre-commit: [');
       if (scenario === 'duplicate') {
         write('lefthook.yaml', '{}');
@@ -201,9 +209,11 @@ describe('conflict handling and hook protection', () => {
   });
 
   it('preserves explicit build decisions and adds no second policy', () => {
-    for (const existing of ['allowBuilds:\n  lefthook: true\n', 'onlyBuiltDependencies: [sharp]\n']) {
-      expect(configurePnpm(existing)).toBe(existing);
-    }
+    const legacy = 'onlyBuiltDependencies: [sharp]\n';
+    expect(configurePnpm(legacy)).toBe(legacy);
+    const existing = configurePnpm('allowBuilds:\n  lefthook: true\n');
+    expect(existing).toContain('lefthook: true');
+    expect(existing).toContain('rulekite: false');
     const policy = configurePnpm('allowBuilds:\n  sharp: true\n');
     expect(policy).toContain('sharp: true');
     expect(policy).toContain('lefthook: false');

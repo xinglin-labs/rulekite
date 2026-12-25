@@ -10,7 +10,7 @@ import { checkFile, type Violation } from './rules/max-file-lines.js';
 
 const usage = [
   'Usage: rulekite check --staged',
-  '       rulekite init [--dry-run]',
+  '       rulekite init [--dry-run] [--auto-install]',
   '       rulekite setup',
 ].join('\n');
 const version: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -19,6 +19,7 @@ async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
+      'auto-install': { type: 'boolean' },
       staged: { type: 'boolean' },
       'dry-run': { type: 'boolean' },
       version: { type: 'boolean', short: 'v' },
@@ -32,14 +33,16 @@ async function main(): Promise<number> {
   if (values.help) {
     console.log(usage);
     console.log('Check staged source files against the 500-line limit (RK001).');
+    console.log('Use init --auto-install to migrate a previous setup or opt into automatic installation on older pnpm.');
     console.log('Preview and confirm project changes with init. Use setup to reinstall the hook.');
     return 0;
   }
   if (positionals.length !== 1) throw new Error(usage);
   if (positionals[0] === 'init' && !values.staged) {
-    await init(version, !!values['dry-run']);
+    await init(version, !!values['dry-run'], !!values['auto-install']);
     return 0;
   }
+  if (values['auto-install']) throw new Error(usage);
   if (positionals[0] === 'setup' && !values.staged && !values['dry-run']) {
     setup();
     return 0;

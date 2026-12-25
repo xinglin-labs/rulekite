@@ -1,13 +1,12 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { devNull, tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const bin = fileURLToPath(new URL('../dist/cli.mjs', import.meta.url));
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
-env.GIT_CONFIG_GLOBAL = devNull;
 env.GIT_CONFIG_NOSYSTEM = '1';
 
 let cwd: string;
@@ -29,6 +28,7 @@ function run(args = ['check', '--staged'], root = cwd) {
 
 beforeEach(() => {
   cwd = mkdtempSync(join(tmpdir(), 'rulekite-test-'));
+  env.GIT_CONFIG_GLOBAL = join(cwd, 'empty.gitconfig');
 });
 
 afterEach(() => {
@@ -73,9 +73,16 @@ describe('check --staged', () => {
 
   it('reports all violations across batches and escapes control characters in paths', () => {
     for (let i = 0; i < 65; i++) write('file' + i + '.ts', i);
-    write('a\tfile.ts', 628);
-    write('z\nname.scss', 501);
     git('add', '.');
+    // Stage the names directly. Windows cannot create such files on disk.
+    for (const [name, lines] of [['a\tfile.ts', 628], ['z\nname.scss', 501]] as const) {
+      const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+        cwd, env, input: 'x\n'.repeat(lines), encoding: 'utf8',
+      }).trim();
+      execFileSync('git', ['-c', 'core.protectNTFS=false', 'update-index', '-z', '--index-info'], {
+        cwd, env, input: '100644 ' + oid + '\t' + name + '\0',
+      });
+    }
     const result = run();
     expect(result.status).toBe(1);
     expect(result.output).toContain('RK001');
@@ -103,8 +110,10 @@ describe('check --staged', () => {
     git('commit', '-qm', 'Initial files');
     git('rm', '-q', 'deleted.ts');
     git('mv', 'old.txt', 'new.ts');
-    symlinkSync('new.ts', join(cwd, 'link.ts'));
-    git('add', '.');
+    const target = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd, env, input: 'new.ts', encoding: 'utf8',
+    }).trim();
+    git('update-index', '--add', '--cacheinfo', '120000,' + target + ',link.ts');
     const result = run();
     expect(result.status).toBe(1);
     expect(result.output).toContain('new.ts');

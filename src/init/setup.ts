@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 
 export function skippedReason(): string | undefined {
   const { CI, NODE_ENV, LEFTHOOK } = process.env;
@@ -14,7 +14,7 @@ function git(...args: string[]): string {
 }
 
 export function repoRoot(): string {
-  if (!existsSync('.git') || realpathSync(git('rev-parse', '--show-toplevel')) !== realpathSync('.')) {
+  if (!existsSync('.git') || relative(realpathSync('.'), realpathSync(git('rev-parse', '--show-toplevel')))) {
     throw new Error('Run this command at the root of a Git repository.');
   }
   return realpathSync('.');
@@ -29,6 +29,9 @@ export function hookConflict(): string | undefined {
   if (config.status === 0) return 'Git core.hooksPath is already configured';
   if (config.status !== 1) throw new Error('Cannot check core.hooksPath.');
   const path = preCommitPath();
+  if (lstatSync(dirname(path), { throwIfNoEntry: false })?.isSymbolicLink()) {
+    return 'Git hooks directory is a symbolic link';
+  }
   const hook = lstatSync(path, { throwIfNoEntry: false });
   if (!hook) return;
   if (!hook.isFile()) return 'Found a custom pre-commit hook';
@@ -58,6 +61,9 @@ export function installHook(): void {
     throw new Error('Install the local rulekite and lefthook development dependencies first.');
   }
   const bin = join(process.cwd(), 'node_modules/lefthook/bin/index.js');
+  if (!lstatSync(dirname(bin)).isDirectory() || !lstatSync(bin).isFile()) {
+    throw new Error('Expected a regular Lefthook executable at ' + bin);
+  }
   const run = (...args: string[]) => execFileSync(process.execPath, [bin, ...args], { stdio: 'inherit' });
   run('validate');
   if (!existsSync(preCommitPath())) run('install', 'pre-commit');

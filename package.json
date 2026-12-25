@@ -1,6 +1,6 @@
 {
   "name": "rulekite",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Check staged source files against a 500-line limit before committing.",
   "license": "MIT",
   "author": "xing-lin (https://github.com/xing-lin)",
@@ -28,7 +28,8 @@
   },
   "files": [
     "dist/cli.mjs",
-    "dist/prepare.mjs"
+    "dist/prepare.mjs",
+    "dist/install.mjs"
   ],
   "repository": {
     "type": "git",
@@ -39,11 +40,12 @@
   },
   "packageManager": "pnpm@11.9.0",
   "scripts": {
-    "build": "tsdown src/cli.ts --format esm --platform node --no-dts --clean && tsdown src/prepare.ts --format esm --platform node --no-dts --no-clean",
+    "build": "tsdown src/cli.ts --format esm --platform node --no-dts --clean && tsdown src/prepare.ts --format esm --platform node --no-dts --no-clean && tsdown src/install.ts --format esm --platform node --no-dts --no-clean",
     "typecheck": "tsc --noEmit",
     "test": "pnpm run build && vitest run",
     "prepack": "pnpm run build",
-    "check:package": "node scripts/check-package.mjs"
+    "check:package": "node scripts/check-package.mjs",
+    "postinstall": "node -e \"if (!require('node:fs').existsSync('src/install.ts')) import('./dist/install.mjs')\""
   },
   "dependencies": {
     "diff": "8.0.4",
@@ -61,5 +63,13 @@
   "exports": {
     "./setup": "./dist/prepare.mjs",
     "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "lefthook": "^2.3.0"
+  },
+  "peerDependenciesMeta": {
+    "lefthook": {
+      "optional": true
+    }
   }
 }

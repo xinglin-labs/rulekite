@@ -1,4 +1,18 @@
+import { existsSync, lstatSync } from 'node:fs';
 import { isMap, isScalar, isSeq, parseDocument, stringify, visit, type Document, type YAMLMap, type YAMLSeq } from 'yaml';
+
+export function configPath() {
+  const names = ['lefthook', '.lefthook', '.config/lefthook'];
+  const files = names.flatMap(name => ['yml', 'yaml', 'json', 'jsonc', 'toml']
+    .map(ext => name + '.' + ext)).filter(existsSync);
+  if (files.length > 1 || (files[0] && !/\.ya?ml$/.test(files[0]))) {
+    throw new Error('Expected a single YAML Lefthook config. Found: ' + files.join(', '));
+  }
+  if (files[0]?.startsWith('.config/') && lstatSync('.config').isSymbolicLink()) {
+    throw new Error('Cannot edit a linked .config directory.');
+  }
+  return files[0] ?? 'lefthook.yml';
+}
 
 function conflict(reason: string): never {
   throw new Error('Lefthook: ' + reason + ' Review the configuration before running init again.');

@@ -202,6 +202,20 @@ describe('conflict handling and hook protection', () => {
     },
   );
 
+  it('accepts a root with spaces and rejects a subdirectory even with a worktree override', () => {
+    const nested = file('nested project');
+    mkdirSync(nested);
+    execFileSync('git', ['init', '-q'], { cwd: nested, env });
+    write('nested project/package.json', original);
+    const preview = (options: NodeJS.ProcessEnv) => spawnSync(process.execPath, [bin, 'init', '--dry-run'], {
+      cwd: nested, env: { ...env, ...options }, encoding: 'utf8',
+    });
+    expect(preview({}).status).toBe(0);
+    const outside = preview({ GIT_DIR: file('.git'), GIT_WORK_TREE: cwd });
+    expect(outside.status).toBe(2);
+    expect(outside.stderr).toContain('root of a Git repository');
+  });
+
   it('requires a project at the Git root and skips setup in an archive', () => {
     rmSync(file('.git'), { recursive: true });
     expect(run(['init']).status).toBe(2);

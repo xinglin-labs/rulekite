@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 export function skippedReason(): string | undefined {
   const { CI, NODE_ENV, LEFTHOOK } = process.env;
@@ -14,7 +14,8 @@ function git(...args: string[]): string {
 }
 
 export function repoRoot(): string {
-  if (!existsSync('.git') || relative(realpathSync('.'), realpathSync(git('rev-parse', '--show-toplevel')))) {
+  // Git reports an empty prefix at the root, independent of Windows path aliases.
+  if (!existsSync('.git') || git('rev-parse', '--is-inside-work-tree', '--show-prefix') !== 'true') {
     throw new Error('Run this command at the root of a Git repository.');
   }
   return realpathSync('.');

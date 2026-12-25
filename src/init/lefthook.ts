@@ -1,24 +1,10 @@
-import { existsSync, lstatSync } from 'node:fs';
 import { isMap, isScalar, isSeq, parseDocument, stringify, visit, type Document, type YAMLMap, type YAMLSeq } from 'yaml';
-
-export function configPath() {
-  const names = ['lefthook', '.lefthook', '.config/lefthook'];
-  const files = names.flatMap(name => ['yml', 'yaml', 'json', 'jsonc', 'toml']
-    .map(ext => name + '.' + ext)).filter(existsSync);
-  if (files.length > 1 || (files[0] && !/\.ya?ml$/.test(files[0]))) {
-    throw new Error('Expected a single YAML Lefthook config. Found: ' + files.join(', '));
-  }
-  if (files[0]?.startsWith('.config/') && lstatSync('.config').isSymbolicLink()) {
-    throw new Error('Cannot edit a linked .config directory.');
-  }
-  return files[0] ?? 'lefthook.yml';
-}
 
 function conflict(reason: string): never {
   throw new Error('Lefthook: ' + reason + ' Review the configuration before running init again.');
 }
 
-const stagedCheck = /^(?:(?:pnpm|yarn)(?: exec| run)? |npm exec (?:--offline )?(?:-- )?|npx (?:--no-install )?)?rulekite check --staged$/;
+export const stagedCheck = /^(?:\.\/node_modules\/\.bin\/|(?:pnpm|yarn)(?: exec| run)? |npm exec (?:--offline )?(?:-- )?|npx (?:--no-install )?)?rulekite check --staged$/;
 
 function conditional(node: YAMLMap): boolean {
   return ['skip', 'only', 'glob', 'exclude', 'root', 'files', 'file_types'].some(key => node.has(key));
@@ -42,7 +28,10 @@ function hasCheck(hook: YAMLMap, command: string): boolean {
   let parallelCheck = false;
   function inspect(job: unknown, filtered: boolean, parallel: boolean, name?: unknown) {
     if (!isMap(job)) conflict('Expected a job mapping in pre-commit.');
-    if (job.get('stage_fixed') === true) restages = true;
+    if (job.get('stage_fixed') === true) {
+      if (found) conflict('Run RuleKite after jobs that stage fixed files.');
+      restages = true;
+    }
     const run = job.get('run');
     const text = typeof run === 'string' ? run.trim().replace(/[ \t]+/g, ' ') : '';
     if (text === command || stagedCheck.test(text)) {

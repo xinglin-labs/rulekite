@@ -1,5 +1,6 @@
-import { applyEdits, modify } from 'jsonc-parser';
 import { existsSync } from 'node:fs';
+import { applyEdits, modify } from 'jsonc-parser';
+import type { Integration } from './managers.js';
 import { pnpmVersion } from './pnpm.js';
 import { readExcludes } from '../config.js';
 
@@ -29,7 +30,7 @@ function detectManager(declared: unknown): Manager {
   return manager;
 }
 
-// A production-only install may omit both development binaries before prepare even starts.
+// A production-only install may omit the development dependency before prepare even starts.
 const prepare = 'node -e "if (require(\'fs\').existsSync(\'node_modules/rulekite\')) import(\'rulekite/setup\')"';
 
 function setField(text: string, path: string[], value: string | boolean | undefined) {
@@ -42,7 +43,7 @@ function setField(text: string, path: string[], value: string | boolean | undefi
   return applyEdits(text, modify(text, path, value, { formattingOptions }));
 }
 
-export function updateManifest(source: string, version: string, migrate = false) {
+export function updateManifest(source: string, version: string, migrate = false, mode: Integration = 'native') {
   readExcludes(source, 'package.json');
   const pkg = JSON.parse(source);
   const manager = detectManager(pkg.packageManager);
@@ -56,18 +57,21 @@ export function updateManifest(source: string, version: string, migrate = false)
   const deps = { ...pkg.dependencies, ...pkg.devDependencies };
   const old = pkg.scripts?.prepare ?? '';
   if (typeof old !== 'string') throw new Error('Expected scripts.prepare to be a string.');
-  if (deps.husky || existsSync('.husky') || /\bhusky\b/.test(old)) {
-    throw new Error('Husky detected. Keep Husky and add "' + managers[manager].check + '" to its pre-commit hook.');
-  }
-  if (pkg.husky || deps['simple-git-hooks'] || deps['@evilmartians/lefthook']) {
-    throw new Error('Another hook manager is configured. Add the staged check to it manually.');
-  }
-
   const current = old.trim();
   const suffix = [prepare, 'rulekite setup'].find(script =>
     current === script || current.endsWith(' && ' + script));
   const prefix = suffix ? current.slice(0, -suffix.length).replace(/\s*&&\s*$/, '') : current;
   const packageManager: string | undefined = pkg.packageManager;
+  let text = source;
+  if (!deps.rulekite || /^[~^]?0\.[123]\.\d+$/.test(deps.rulekite)) {
+    const section = pkg.dependencies?.rulekite ? 'dependencies' : 'devDependencies';
+    text = setField(text, [section, 'rulekite'], version);
+  }
+  const dependenciesChanged = text !== source;
+  if (mode !== 'native') {
+    if (migrate) throw new Error('Use --auto-install only with native hooks. Keep the ' + mode + ' installer.');
+    return { text, manager, dependenciesChanged, packageManager, automatic: false };
+  }
   const pnpm = pnpmVersion(packageManager);
   const automatic = migrate || pkg.rulekite?.autoInstall === true ||
     (manager === 'pnpm' && !suffix && pkg.rulekite?.autoInstall !== false && pnpm.selectiveCache);
@@ -77,8 +81,8 @@ export function updateManifest(source: string, version: string, migrate = false)
   if (automatic && suffix && !migrate) {
     throw new Error('Both hook installers are configured. Run init --auto-install to migrate scripts.prepare.');
   }
-  if (automatic && (pkg.dependencies?.rulekite || pkg.dependencies?.lefthook)) {
-    throw new Error('Automatic installation requires rulekite and lefthook in devDependencies only.');
+  if (automatic && pkg.dependencies?.rulekite) {
+    throw new Error('Automatic installation requires rulekite in devDependencies only.');
   }
   if (/\brulekite\b|\blefthook\s+install\b/.test(prefix) ||
       ((!automatic || suffix) && /[\r\n#]|[;&|\\]$/.test(prefix))) {
@@ -88,15 +92,6 @@ export function updateManifest(source: string, version: string, migrate = false)
     throw new Error('Review the hook installer in scripts.postinstall before enabling automatic setup.');
   }
 
-  let text = source;
-  if (!deps.rulekite || /^[~^]?0\.[12]\.\d+$/.test(deps.rulekite)) {
-    const section = pkg.dependencies?.rulekite ? 'dependencies' : 'devDependencies';
-    text = setField(text, [section, 'rulekite'], version);
-  }
-  if (!deps.lefthook) {
-    text = setField(text, ['devDependencies', 'lefthook'], '2.3.3');
-  }
-  const dependenciesChanged = text !== source;
   if (automatic) {
     if (suffix) text = setField(text, ['scripts', 'prepare'], prefix || undefined);
     if (pkg.rulekite?.autoInstall !== true) text = setField(text, ['rulekite', 'autoInstall'], true);

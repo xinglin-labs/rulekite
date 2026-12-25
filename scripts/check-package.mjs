@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { checkInit, withRegistry } from './check-init.mjs';
+import { checkManagers } from './check-hooks.mjs';
 
 const execute = promisify(execFile);
 const cwd = mkdtempSync(join(realpathSync(tmpdir()), 'rulekite-package-'));
@@ -65,6 +66,10 @@ try {
   assert.equal(manifest.name, 'rulekite');
   assert.equal(manifest.version, pkg.version);
   assert.equal(manifest.license, 'MIT');
+  for (const key of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+    assert.equal(manifest[key]?.lefthook, undefined);
+    assert.equal(manifest[key]?.husky, undefined);
+  }
   assert.equal(manifest.bin.rulekite, 'dist/cli.mjs');
   assert.equal(readFileSync(join(installed, 'LICENSE'), 'utf8'), readFileSync('LICENSE', 'utf8'));
 
@@ -72,6 +77,7 @@ try {
   await checkStagedFile(500, 0, /1 staged file checked/);
   await checkStagedFile(501, 1, /RK001[\s\S]*501 lines/);
   console.log('Verified ' + pkg.id + ' contents, installation and staged checks.');
+  await checkManagers(run, cwd, env, pkg.filename);
   await withRegistry(join(cwd, pkg.filename), manifest, async registry => {
     await checkInit(run, cwd, manifest, env, registry);
     for (const version of process.argv.slice(2)) {

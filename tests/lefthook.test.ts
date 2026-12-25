@@ -107,6 +107,7 @@ describe('Lefthook setup', () => {
     'pre-commit: { only: [merge], jobs: [] }',
     'pre-commit: { jobs: [{ run: rulekite check --staged, file_types: [text] }] }',
     'pre-commit: { jobs: [{ skip: true, group: { jobs: [{ run: rulekite check --staged }] } }] }',
+    'pre-commit: { jobs: [{ run: rulekite check --staged }, { run: format, stage_fixed: true }] }',
     'pre-commit: { parallel: true, jobs: [{ run: format, stage_fixed: true }] }',
     'pre-commit: { parallel: true, commands: { format: { run: format, stage_fixed: true } } }',
     'defaults: &shared { jobs: [] }\npre-commit: *shared',

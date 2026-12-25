@@ -1,16 +1,8 @@
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { configPath, mergeLefthook } from './init/lefthook.js';
-import { managers } from './init/manifest.js';
-import { installHook, repoRoot, skippedReason } from './init/setup.js';
-
-function readFile(path: string): string {
-  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) {
-    throw new Error('Expected a regular file at ' + path + '.');
-  }
-  return readFileSync(path, 'utf8');
-}
+import { hasExternalManager, read } from './init/managers.js';
+import { installHook, skippedReason } from './init/setup.js';
 
 function installForConsumer() {
   const root = process.env.INIT_CWD;
@@ -21,20 +13,13 @@ function installForConsumer() {
   const linked = join(root, 'node_modules', 'rulekite');
   const self = fileURLToPath(new URL('../', import.meta.url));
   if (!existsSync(linked) || relative(realpathSync(linked), realpathSync(self))) return;
-  const manifest = join(root, 'package.json');
-  if (!existsSync(manifest)) return;
-  const pkg = JSON.parse(readFile(manifest));
+  const source = read(join(root, 'package.json'));
+  if (source === undefined) return;
+  const pkg = JSON.parse(source);
   if (!pkg.devDependencies?.rulekite || pkg.rulekite?.autoInstall !== true) return;
-  if (!pkg.devDependencies.lefthook) throw new Error('Add Lefthook as a development dependency.');
 
   process.chdir(root);
-  if (lstatSync('.git').isSymbolicLink()) throw new Error('Cannot install hooks through a linked .git path.');
-  repoRoot();
-  const yaml = configPath();
-  const source = readFile(yaml);
-  if (mergeLefthook(source, managers.pnpm.check) !== source) {
-    throw new Error('Missing RuleKite pre-commit check in ' + yaml + '. Run rulekite init.');
-  }
+  if (hasExternalManager()) throw new Error('Disable rulekite.autoInstall for external managers.');
   installHook();
 }
 

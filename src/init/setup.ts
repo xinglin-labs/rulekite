@@ -1,12 +1,54 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { hasExternalManager, read } from './managers.js';
+
+const cli = 'node_modules/rulekite/dist/cli.mjs';
+
+// Git shares this file across linked worktrees. Resolve the CLI at commit time
+// and never fall back to a global binary or a package manager download.
+const nativeHook = `#!/bin/sh
+# Managed by RuleKite (pre-commit v1)
+if [ ! -e package.json ]; then
+  tracked=$(git ls-files -- package.json) || exit 2
+  [ -n "$tracked" ] || exit 0
+fi
+command -v node >/dev/null 2>&1 || {
+  echo "RuleKite: Node.js is not on the Git hook PATH." >&2
+  exit 2
+}
+exec node --input-type=module - check --staged <<'RULEKITE'
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+
+function declaresRuleKite(json) {
+  const pkg = JSON.parse(json);
+  return pkg.devDependencies?.rulekite || pkg.dependencies?.rulekite;
+}
+
+try {
+  const tracked = execFileSync('git', ['ls-files', '--', 'package.json']).length;
+  const staged = tracked && declaresRuleKite(execFileSync('git', ['cat-file', 'blob', ':package.json']));
+  if (!staged && !(existsSync('package.json') && declaresRuleKite(readFileSync('package.json')))) {
+    process.exit(0);
+  }
+} catch {
+  console.error('RuleKite: cannot read the Git index or package.json.');
+  process.exit(2);
+}
+if (!existsSync('${cli}')) {
+  console.error('RuleKite: install the development dependencies in this checkout before committing.');
+  process.exit(2);
+}
+await import('./${cli}');
+RULEKITE
+`;
 
 export function skippedReason(): string | undefined {
-  const { CI, NODE_ENV, LEFTHOOK } = process.env;
+  const { CI, NODE_ENV, RULEKITE } = process.env;
   if (CI && !['false', '0'].includes(CI)) return 'CI environment';
   if (NODE_ENV === 'production') return 'production environment';
-  if (LEFTHOOK === '0' || LEFTHOOK === 'false') return 'LEFTHOOK is disabled';
+  if (RULEKITE === '0' || RULEKITE === 'false') return 'RULEKITE is disabled';
 }
 
 function git(...args: string[]): string {
@@ -15,8 +57,22 @@ function git(...args: string[]): string {
 
 export function repoRoot(): string {
   // Git reports an empty prefix at the root, independent of Windows path aliases.
+  if (lstatSync('.git', { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new Error('Cannot install hooks through a linked .git path.');
+  }
   if (!existsSync('.git') || git('rev-parse', '--is-inside-work-tree', '--show-prefix') !== 'true') {
     throw new Error('Run this command at the root of a Git repository.');
+  }
+  // Shells and parent tools can export Git variables targeting another checkout.
+  if (process.env.GIT_DIR || process.env.GIT_COMMON_DIR) {
+    const env = { ...process.env };
+    delete env.GIT_DIR;
+    delete env.GIT_COMMON_DIR;
+    const args = ['rev-parse', '--git-common-dir'];
+    const local = execFileSync('git', args, { encoding: 'utf8', env }).trim();
+    if (realpathSync(local) !== realpathSync(git(...args))) {
+      throw new Error('Git environment points to a different repository.');
+    }
   }
   return realpathSync('.');
 }
@@ -25,53 +81,73 @@ export function preCommitPath(): string {
   return resolve(git('rev-parse', '--git-path', 'hooks/pre-commit'));
 }
 
-export function hookConflict(): string | undefined {
-  const config = spawnSync('git', ['config', '--get', 'core.hooksPath'], { encoding: 'utf8' });
-  if (config.status === 0) return 'Git core.hooksPath is already configured';
-  if (config.status !== 1) throw new Error('Cannot check core.hooksPath.');
-  const path = preCommitPath();
-  if (lstatSync(dirname(path), { throwIfNoEntry: false })?.isSymbolicLink()) {
-    return 'Git hooks directory is a symbolic link';
-  }
-  const hook = lstatSync(path, { throwIfNoEntry: false });
-  if (!hook) return;
-  if (!hook.isFile()) return 'Found a custom pre-commit hook';
-  const script = readFileSync(path, 'utf8').replaceAll('\r\n', '\n').trimEnd();
-  if (!script.startsWith('#!/bin/sh\n') || !script.includes('\ncall_lefthook()\n') ||
-      !script.endsWith('\ncall_lefthook run "pre-commit" "$@"')) {
-    return 'Found a custom pre-commit hook';
-  }
-  if (process.platform !== 'win32' && !(hook.mode & 0o111)) return 'The pre-commit hook is not executable';
+function configured(...args: string[]): boolean {
+  const result = spawnSync('git', ['config', ...args], { stdio: 'ignore' });
+  if (result.status === 1) return false;
+  if (result.status !== 0) throw new Error('Cannot check the Git hook configuration.');
+  return true;
 }
 
-export function localPackage(name: 'rulekite' | 'lefthook') {
-  const path = resolve('node_modules', name, 'package.json');
+export function configuredHookConflict(): string | undefined {
+  if (configured('--get-regexp', '^hook\\..*\\.event$', '^pre-commit$')) {
+    return 'Git already has a configured pre-commit event';
+  }
+}
+
+interface HookStatus {
+  state: 'ready' | 'missing' | 'conflict';
+  message: string;
+}
+
+export function inspectNativeHook(): HookStatus {
+  const conflict = (message: string): HookStatus => ({ state: 'conflict', message });
+  const event = configuredHookConflict();
+  if (event) return conflict(event);
+  if (configured('--get', 'core.hooksPath')) return conflict('Git core.hooksPath is already configured');
+  const path = preCommitPath();
+  const hooks = lstatSync(dirname(path), { throwIfNoEntry: false });
+  if (hooks && !hooks.isDirectory()) return conflict('Git hooks path is not a regular directory');
+  const hook = lstatSync(path, { throwIfNoEntry: false });
+  if (!hook) return { state: 'missing', message: 'Missing RuleKite pre-commit hook' };
+  if (!hook.isFile() || hook.size !== Buffer.byteLength(nativeHook) || readFileSync(path, 'utf8') !== nativeHook) {
+    return conflict('Found a custom or modified pre-commit hook');
+  }
+  if (process.platform !== 'win32' && !(hook.mode & 0o111)) {
+    return conflict('The RuleKite pre-commit hook is not executable');
+  }
+  return { state: 'ready', message: 'RuleKite pre-commit hook is installed' };
+}
+
+export function installedCli(): string | undefined {
+  const path = resolve('node_modules/rulekite/package.json');
   if (!existsSync(path)) return;
   const pkg = JSON.parse(readFileSync(path, 'utf8'));
-  if (pkg.name !== name || typeof pkg.version !== 'string') {
+  if (pkg.name !== 'rulekite' || typeof pkg.version !== 'string') {
     throw new Error('Unexpected package at ' + path);
   }
-  return pkg.version as string;
+  const version = pkg.version as string;
+  if (version && !/^0\.[0-3]\./.test(version) && lstatSync(cli, { throwIfNoEntry: false })?.isFile()) {
+    return version;
+  }
 }
 
 export function installHook(): void {
-  const conflict = hookConflict();
-  if (conflict) throw new Error(conflict + '. Existing hooks were left in place.');
-  const version = localPackage('lefthook');
-  if (!version || !localPackage('rulekite')) {
-    throw new Error('Install the local rulekite and lefthook development dependencies first.');
+  repoRoot();
+  const status = inspectNativeHook();
+  if (status.state === 'conflict') throw new Error(status.message + '. Existing hooks were left in place.');
+  const pkg = JSON.parse(read('package.json') ?? '{}');
+  if (!pkg.devDependencies?.rulekite && !pkg.dependencies?.rulekite) {
+    throw new Error('RuleKite is not declared in this project. Run rulekite init.');
   }
-  const bin = join(process.cwd(), 'node_modules/lefthook/bin/index.js');
-  if (!lstatSync(dirname(bin)).isDirectory() || !lstatSync(bin).isFile()) {
-    throw new Error('Expected a regular Lefthook executable at ' + bin);
+  if (!installedCli()) {
+    throw new Error('Install the local rulekite development dependency first.');
   }
-  const run = (...args: string[]) => execFileSync(process.execPath, [bin, ...args], { stdio: 'inherit' });
-  run('validate');
-  if (!existsSync(preCommitPath())) run('install', 'pre-commit');
-  run('check-install');
-  if (!existsSync(preCommitPath())) throw new Error('Lefthook did not install the pre-commit hook.');
-  const issue = hookConflict();
-  if (issue) throw new Error(issue);
+  if (status.state === 'ready') return;
+  const path = preCommitPath();
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, nativeHook, { flag: 'wx', mode: 0o755 });
+  const installed = inspectNativeHook();
+  if (installed.state !== 'ready') throw new Error(installed.message);
 }
 
 export function setup(): void {
@@ -81,9 +157,13 @@ export function setup(): void {
     return;
   }
   repoRoot();
-  const conflict = hookConflict();
-  if (conflict) {
-    console.warn('RuleKite: ' + conflict + '. Preserving existing hooks.');
+  if (hasExternalManager()) {
+    console.log('RuleKite: skipping hook setup (external hook manager).');
+    return;
+  }
+  const status = inspectNativeHook();
+  if (status.state === 'conflict') {
+    console.warn('RuleKite: ' + status.message + '. Preserving existing hooks.');
     return;
   }
   installHook();

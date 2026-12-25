@@ -33,12 +33,11 @@ function legacyApproval(doc: Document) {
   if (ignored !== undefined && (!isSeq(ignored) || ignored.toJSON().includes('rulekite'))) {
     throw new Error('Review ignoredBuiltDependencies before enabling RuleKite.');
   }
-  if (list?.toJSON().some((name: unknown) => /^(rulekite|lefthook)@/.test(String(name)))) {
+  if (list?.toJSON().some((name: unknown) => /^rulekite@/.test(String(name)))) {
     throw new Error('Review version-specific pnpm build permissions before initializing RuleKite.');
   }
   if (!list) doc.set(key, ['rulekite']);
   else {
-    if (list.toJSON().includes('lefthook')) throw new Error('Disable the Lefthook install script first.');
     if (!list.toJSON().includes('rulekite')) list.add('rulekite');
   }
 }
@@ -74,20 +73,16 @@ export function configurePnpm(source: string, declared?: string, automatic = fal
   if (useMap) {
     const policy = doc.get('allowBuilds');
     if (policy !== undefined && !isMap(policy)) throw new Error('Expected an allowBuilds mapping.');
-    if (isMap(policy) && policy.items.some(({ key }) => /^(rulekite|lefthook)@/.test(String(key)))) {
+    if (isMap(policy) && policy.items.some(({ key }) => /^rulekite@/.test(String(key)))) {
       throw new Error('Review version-specific pnpm build permissions before initializing RuleKite.');
     }
-    const lefthook = doc.getIn(['allowBuilds', 'lefthook']);
     const rulekite = doc.getIn(['allowBuilds', 'rulekite']);
-    for (const decision of [lefthook, rulekite]) {
-      if (decision !== undefined && typeof decision !== 'boolean' && decision !== 'set this to true or false') {
-        throw new Error('Review the existing rulekite and lefthook build settings first.');
-      }
+    if (rulekite !== undefined && typeof rulekite !== 'boolean' && rulekite !== 'set this to true or false') {
+      throw new Error('Review the existing RuleKite build settings first.');
     }
-    if (automatic && (lefthook === true || (rulekite === false && !migrate))) {
-      throw new Error('Automatic setup requires allowBuilds.rulekite: true and allowBuilds.lefthook: false.');
+    if (automatic && rulekite === false && !migrate) {
+      throw new Error('Automatic setup requires allowBuilds.rulekite: true.');
     }
-    if (typeof lefthook !== 'boolean') doc.setIn(['allowBuilds', 'lefthook'], false);
     if (automatic || typeof rulekite !== 'boolean') doc.setIn(['allowBuilds', 'rulekite'], automatic);
   } else {
     legacyApproval(doc);

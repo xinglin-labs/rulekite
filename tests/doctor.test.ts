@@ -1,0 +1,146 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const cli = join(root, 'dist/cli.mjs');
+const base = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+const env = {
+  ...base, GIT_CONFIG_GLOBAL: '', GIT_CONFIG_NOSYSTEM: '1', CI: '', NODE_ENV: 'development',
+  HUSKY: '', LEFTHOOK: '', RULEKITE: '',
+};
+let cwd: string;
+const path = (name: string) => join(cwd, name);
+const hook = '.git/hooks/pre-commit';
+const husky = '.husky/pre-commit';
+const command = './node_modules/.bin/rulekite check --staged';
+const local = { devDependencies: { rulekite: '0.4.0' }, packageManager: 'npm@11.0.0' };
+const write = (name: string, source: string) => writeFileSync(path(name), source);
+const read = (name: string) => readFileSync(path(name), 'utf8');
+const manifest = (pkg: object) => write('package.json', JSON.stringify(pkg));
+const git = (...args: string[]) => execFileSync('git', args, { cwd, env });
+
+function run(args: string[], options = {}) {
+  const result = spawnSync(process.execPath, [cli, ...args], {
+    env: { ...env, ...options }, cwd, input: 'yes\n', encoding: 'utf8', timeout: 10000,
+  });
+  if (result.error) throw result.error;
+  return { status: result.status, output: result.stdout + result.stderr };
+}
+
+beforeEach(() => {
+  cwd = mkdtempSync(join(tmpdir(), 'rulekite doctor '));
+  env.GIT_CONFIG_GLOBAL = path('no-gitconfig');
+  git('init', '-q');
+  manifest(local);
+  mkdirSync(path('node_modules/.bin'), { recursive: true });
+  writeFileSync(path('node_modules/.bin/rulekite'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  symlinkSync(root, path('node_modules/rulekite'), 'junction');
+});
+
+afterEach(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
+
+describe('doctor', () => {
+  it('only repairs a missing native hook when asked, without changing the project', () => {
+    const before = git('status', '--porcelain');
+    expect(run(['doctor'])).toMatchObject({ status: 1, output: expect.stringContaining('doctor --fix') });
+    expect(existsSync(path(hook))).toBe(false);
+    expect(run(['doctor', '--fix']).status).toBe(0);
+    expect(read(hook)).toContain('Managed by RuleKite');
+    expect(run(['doctor']).status).toBe(0);
+    expect(git('status', '--porcelain')).toEqual(before);
+    expect(read('package.json')).toBe(JSON.stringify(local));
+  });
+
+  it.each([['init', '--fix'], ['doctor', '--staged'], ['check', '--staged', '--fix'],
+    ['doctor', '--auto-install'], ['doctor', '--dry-run'], ['setup', '--fix']])(
+    'rejects invalid CLI combinations %#', (...args) => {
+      expect(run(args).status).toBe(2);
+      expect(existsSync(path(hook))).toBe(false);
+    },
+  );
+
+  it.each(['custom', 'path', 'event', 'invalid', 'undeclared', 'missing', 'disabled', 'ci'])(
+    'does not repair an unsafe project (%s)', scenario => {
+      if (scenario === 'custom') write(hook, 'echo custom\n');
+      if (scenario === 'path') git('config', 'core.hooksPath', '.custom');
+      if (scenario === 'event') git('config', 'hook.other.event', 'pre-commit');
+      if (scenario === 'invalid') manifest({ ...local, rulekite: { exclude: ['../'] } });
+      if (scenario === 'undeclared') manifest({});
+      if (scenario === 'missing') rmSync(path('node_modules/rulekite'), { recursive: true });
+      const options = scenario === 'disabled' ? { RULEKITE: '0' } : scenario === 'ci' ? { CI: 'true' } : {};
+      expect(run(['doctor', '--fix'], options).status).toBe(1);
+      expect(existsSync(path('.custom/pre-commit'))).toBe(false);
+      if (scenario === 'custom') expect(read(hook)).toBe('echo custom\n');
+      else expect(existsSync(path(hook))).toBe(false);
+    },
+  );
+});
+
+describe('existing pre-commit managers', () => {
+  it('appends once to a simple Husky file, preserving prior commands and CRLF', () => {
+    const pkg = { ...local, scripts: { prepare: 'husky' } };
+    manifest(pkg);
+    mkdirSync(path('.husky'));
+    const before = '# Keep this\r\nnpm test\r\nnpx lint-staged';
+    write(husky, before);
+    expect(run(['init', '--dry-run']).status).toBe(0);
+    expect(read(husky)).toBe(before);
+    expect(run(['doctor', '--fix']).status).toBe(1);
+    expect(read(husky)).toBe(before);
+    expect(run(['init']).output).toContain('Run the project Husky installer');
+    expect(run(['init']).status).toBe(0);
+    expect(read(husky)).toBe(before + '\r\n' + command + '\r\n');
+    expect(read('package.json')).toBe(JSON.stringify(pkg));
+    expect(run(['doctor', '--fix']).status).toBe(1);
+    expect(existsSync(path(hook))).toBe(false);
+  });
+
+  it.each(['exit 0', 'exec npm test', 'if true; then\nnpm test\nfi', 'npm test || true',
+    command + '\ngit add .', command + '\n' + command, 'cd src', 'set +e', 'npm run test \\'])(
+    'leaves ambiguous Husky scripts untouched %#', script => {
+      mkdirSync(path('.husky'));
+      write(husky, script);
+      expect(run(['init']).status).toBe(2);
+      expect(read(husky)).toBe(script);
+      expect(existsSync(path(hook))).toBe(false);
+    },
+  );
+
+  it.each(['.husky', husky])('refuses a linked %s', name => {
+    mkdirSync(path('target'));
+    if (name === husky) mkdirSync(path('.husky'));
+    symlinkSync(path('target'), path(name), 'junction');
+    expect(run(['init']).status).toBe(2);
+    expect(existsSync(path('target/pre-commit'))).toBe(false);
+  });
+
+  it('keeps the Lefthook installer and does not replace an absent dispatcher', () => {
+    const pkg = { ...local, scripts: { prepare: 'lefthook install' } };
+    manifest(pkg);
+    write('lefthook.yml', 'pre-commit:\n  jobs:\n    - run: npm test\n');
+    expect(run(['init']).status).toBe(0);
+    const merged = read('lefthook.yml');
+    expect(merged.indexOf(command)).toBeGreaterThan(merged.indexOf('npm test'));
+    expect(run(['doctor', '--fix'])).toMatchObject({ status: 1, output: expect.stringContaining('lefthook install') });
+    expect(read('lefthook.yml')).toBe(merged);
+    expect(read('package.json')).toBe(JSON.stringify(pkg));
+    expect(existsSync(path(hook))).toBe(false);
+  });
+
+  it('never enables a second installer when using an external manager', () => {
+    manifest({ ...local, packageManager: 'pnpm@12.14.0', scripts: { prepare: 'husky' } });
+    mkdirSync(path('.husky'));
+    expect(run(['init', '--auto-install']).status).toBe(2);
+    expect(existsSync(path(husky))).toBe(false);
+    expect(run(['init']).status).toBe(0);
+    expect(read(husky)).toBe(command + '\n');
+    expect(read('package.json')).not.toContain('autoInstall');
+    expect(read('pnpm-workspace.yaml')).toBe('allowBuilds:\n  rulekite: false\n');
+  });
+});

@@ -40,7 +40,11 @@ export function readExcludes(manifest: string, file = 'the staged package.json')
   });
 }
 
-export function createFilter(exclude: string[]) {
+export function isSourceFile(path: string): boolean {
+  return sourceFile.test(path);
+}
+
+export function createFilter(exclude: string[], matches = isSourceFile) {
   // Next.js route groups and dynamic segments are literal directory names.
   const patterns = exclude.map(pattern => pattern.replace(/[()[\]]/g, '\\$&'));
   const ignored = picomatch([...defaultExcludes, ...patterns], {
@@ -49,7 +53,7 @@ export function createFilter(exclude: string[]) {
     noext: true,
     strictBrackets: true,
   });
-  return (path: string) => sourceFile.test(path) && !ignored(path);
+  return (path: string) => matches(path) && !ignored(path);
 }
 
 // Only trust explicit generator markers in the leading comment.

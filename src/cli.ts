@@ -3,15 +3,14 @@ import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { init } from './init/index.js';
 import { setup } from './init/setup.js';
-import { createFilter, isGenerated, readExcludes } from './config.js';
-import { readBlobs, stagedFiles, stagedManifest } from './git.js';
-import { report } from './reporter.js';
-import { checkFile, type Violation } from './rules/max-file-lines.js';
+import { doctor } from './init/doctor.js';
+import { checkStaged } from './rules/engine.js';
 
 const usage = [
   'Usage: rulekite check --staged',
   '       rulekite init [--dry-run] [--auto-install]',
   '       rulekite setup',
+  '       rulekite doctor [--fix]',
 ].join('\n');
 const version: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -20,6 +19,7 @@ async function main(): Promise<number> {
     allowPositionals: true,
     options: {
       'auto-install': { type: 'boolean' },
+      fix: { type: 'boolean' },
       staged: { type: 'boolean' },
       'dry-run': { type: 'boolean' },
       version: { type: 'boolean', short: 'v' },
@@ -34,10 +34,14 @@ async function main(): Promise<number> {
     console.log(usage);
     console.log('Check staged source files against the 500-line limit (RK001).');
     console.log('Use init --auto-install to migrate a previous setup or opt into automatic installation on older pnpm.');
-    console.log('Preview and confirm project changes with init. Use setup to reinstall the hook.');
+    console.log('Preview and confirm project changes with init. Use doctor --fix to restore a missing native hook.');
     return 0;
   }
   if (positionals.length !== 1) throw new Error(usage);
+  if (positionals[0] === 'doctor' && !values.staged && !values['dry-run'] && !values['auto-install']) {
+    return doctor(!!values.fix);
+  }
+  if (values.fix) throw new Error(usage);
   if (positionals[0] === 'init' && !values.staged) {
     await init(version, !!values['dry-run'], !!values['auto-install']);
     return 0;
@@ -51,17 +55,7 @@ async function main(): Promise<number> {
     throw new Error(usage);
   }
 
-  const include = createFilter(readExcludes(stagedManifest()));
-  const entries = stagedFiles().filter(entry => include(entry.path));
-  const violations: Violation[] = [];
-  let checked = 0;
-  for (const { path, source } of readBlobs(entries)) {
-    if (isGenerated(source)) continue;
-    checked++;
-    const violation = checkFile(path, source);
-    if (violation) violations.push(violation);
-  }
-  return report(checked, violations);
+  return checkStaged();
 }
 
 try {

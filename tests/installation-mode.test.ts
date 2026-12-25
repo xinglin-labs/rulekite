@@ -6,7 +6,7 @@ import { configurePnpm, pnpmVersion } from '../src/init/pnpm.js';
 
 const modern = 'pnpm@12.14.0';
 const old = 'pnpm@10.12.4';
-const version = '0.3.0';
+const version = '0.4.0';
 const scripts = { prepare: 'echo before', postinstall: 'echo after' };
 
 function update(pkg: object, migrate = false) {
@@ -29,7 +29,7 @@ describe('project installation mode', () => {
       const { text, automatic } = update({ packageManager, scripts, rulekite: { exclude: ['dist/'] } });
       expect(automatic).toBe(true);
       expect(JSON.parse(text)).toMatchObject({
-        scripts, devDependencies: { rulekite: version, lefthook: '2.3.3' },
+        scripts, devDependencies: { rulekite: version },
         rulekite: { autoInstall: true, exclude: ['dist/'] },
       });
       expect(readExcludes(text)).toEqual(['dist/**']);
@@ -38,7 +38,9 @@ describe('project installation mode', () => {
   );
 
   it('adds no scripts to a new automatic project', () => {
-    expect(JSON.parse(update({}).text)).not.toHaveProperty('scripts');
+    const pkg = JSON.parse(update({}).text);
+    expect(pkg).not.toHaveProperty('scripts');
+    expect(pkg.devDependencies).toEqual({ rulekite: version });
   });
 
   it('uses the invoking pnpm when no version is pinned', () => {
@@ -86,7 +88,7 @@ describe('pnpm workspace configuration', () => {
   it('grants only the main package and excludes only its build', () => {
     const text = configurePnpm('', modern, true);
     expect(parse(text)).toEqual({
-      allowBuilds: { rulekite: true, lefthook: false }, sideEffectsCache: { exclude: ['rulekite'] },
+      allowBuilds: { rulekite: true }, sideEffectsCache: { exclude: ['rulekite'] },
     });
     expect(configurePnpm(text, modern, true)).toBe(text);
   });
@@ -96,7 +98,7 @@ describe('pnpm workspace configuration', () => {
     const text = configurePnpm(source, modern, true);
     expect(text).toContain('# Keep\r\n');
     expect(parse(text)).toEqual({
-      allowBuilds: { sharp: true, rulekite: true, lefthook: false },
+      allowBuilds: { sharp: true, rulekite: true },
       sideEffectsCache: { read: false, exclude: ['sqlite3', 'rulekite'] },
     });
     expect(configurePnpm(text, modern, true)).toBe(text);
@@ -112,7 +114,7 @@ describe('pnpm workspace configuration', () => {
     expect(parse(text)).toEqual({ onlyBuiltDependencies: ['sharp', 'rulekite'], sideEffectsCache: false });
     expect(configurePnpm(text, old, true)).toBe(text);
     expect(parse(configurePnpm('', 'pnpm@11.9.0', true, true))).toEqual({
-      allowBuilds: { rulekite: true, lefthook: false }, sideEffectsCache: false,
+      allowBuilds: { rulekite: true }, sideEffectsCache: false,
     });
   });
 
@@ -129,7 +131,7 @@ describe('pnpm workspace configuration', () => {
 
   it.each(['allowBuilds: { rulekite@0.2.1: false }', 'allowBuilds: { rulekite: invalid }',
     'permissions: {}', 'onlyBuiltDependencies: [example]', 'allowBuilds: true',
-    'allowBuilds: { lefthook: true }', 'sideEffectsCache: { exclude: invalid }',
+    'sideEffectsCache: { exclude: invalid }',
     'allowBuilds: &base { example: true }', 'invalid: [',
   ])('rejects conflicting or unsafe auto policies %#', source => {
     expect(() => configurePnpm(source, modern, true)).toThrow();

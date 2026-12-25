@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { lstatSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { unlinkSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { createTwoFilesPatch } from 'diff';
-import { configPath, mergeLefthook } from './lefthook.js';
+import { externalPlan, localCommandReady } from './external.js';
+import { integration, read } from './managers.js';
 import { managers, updateManifest, type Manager } from './manifest.js';
 import { configurePnpm, pnpmVersion } from './pnpm.js';
-import { hookConflict, installHook, localPackage, preCommitPath, repoRoot, skippedReason } from './setup.js';
+import { inspectNativeHook, installedCli, installHook, preCommitPath, repoRoot, skippedReason } from './setup.js';
 
 interface Edit {
   path: string;
@@ -13,27 +14,19 @@ interface Edit {
   after: string;
 }
 
-function read(path: string): string | undefined {
-  const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (!stat) return;
-  if (!stat.isFile()) throw new Error('Expected a regular file at ' + path);
-  return readFileSync(path, 'utf8');
-}
-
 function plan(version: string, migrate: boolean) {
   const root = repoRoot();
   const manifest = read('package.json');
   if (manifest === undefined) throw new Error('A package.json is required at the repository root.');
-  const { text, manager, dependenciesChanged, packageManager, automatic } = updateManifest(manifest, version, migrate);
-  const command = managers[manager].check;
-  const conflict = hookConflict();
-  if (conflict) throw new Error(conflict + '. Keep your hook and add "' + command + '" manually.');
-  const yaml = configPath();
-  const config = read(yaml);
-  const files: Edit[] = [
-    { path: 'package.json', before: manifest, after: text },
-    { path: yaml, before: config, after: mergeLefthook(config ?? '', command) },
-  ];
+  const mode = integration(manifest);
+  const { text, manager, dependenciesChanged, packageManager, automatic } = updateManifest(manifest, version, migrate, mode);
+  const native = mode === 'native' ? inspectNativeHook() : undefined;
+  if (native?.state === 'conflict') {
+    throw new Error(native.message + '. Keep your hook and add "' + managers[manager].check + '" manually.');
+  }
+  const files: Edit[] = [{ path: 'package.json', before: manifest, after: text }];
+  const external = mode === 'native' ? undefined : externalPlan(mode);
+  if (external) files.push(external.edit);
   if (manager === 'pnpm') {
     const path = 'pnpm-workspace.yaml';
     const before = read(path);
@@ -41,12 +34,14 @@ function plan(version: string, migrate: boolean) {
     if (after || before !== undefined) files.push({ path, before, after });
   }
   const lock = managers[manager].lock;
-  const hook = preCommitPath();
-  const installed = localPackage('rulekite');
-  const install = dependenciesChanged || !installed || !localPackage('lefthook') || /^0\.[012]\./.test(installed);
+  const hook = native ? preCommitPath() : undefined;
+  const install = dependenciesChanged || !installedCli() || (!!external && !localCommandReady());
   const globalCacheChange = automatic && !pnpmVersion(packageManager).selectiveCache &&
     files.some(edit => edit.path === 'pnpm-workspace.yaml' && edit.before !== edit.after);
-  return { root, manager, automatic, globalCacheChange, files, install, lock, lockBefore: read(lock), hook, hookBefore: read(hook) };
+  return {
+    root, manager, automatic, globalCacheChange, files, install, lock,
+    lockBefore: read(lock), hook, native, mode, issue: external?.issue,
+  };
 }
 
 function installArgs(manager: Manager): string[] {
@@ -84,15 +79,17 @@ async function confirm(): Promise<boolean> {
 
 export async function init(version: string, preview: boolean, migrate = false): Promise<void> {
   const proposed = plan(version, migrate);
-  const { files, install, manager, lock, hook, hookBefore, lockBefore } = proposed;
+  const { files, install, manager, lock, hook, lockBefore, mode, issue } = proposed;
   const edits = files.filter(file => file.before !== file.after);
   console.log('RuleKite init · ' + proposed.root + ' (' + manager + ')');
-  console.log('Hook installation: ' + (proposed.automatic ? 'RuleKite postinstall' : 'project prepare'));
+  console.log('Pre-commit manager: ' + mode);
+  if (hook) console.log('Hook installation: ' + (proposed.automatic ? 'RuleKite postinstall' : 'project prepare'));
+  if (issue) console.log('Action required: ' + issue);
   if (proposed.globalCacheChange) {
     console.log('This pnpm version requires disabling the side-effects cache for the entire project.');
   }
-  if (!edits.length && !install && hookBefore) {
-    console.log('RuleKite is already configured. No changes needed.');
+  if (!edits.length && !install && proposed.native?.state !== 'missing') {
+    if (!issue) console.log('RuleKite is already configured. No changes needed.');
     return;
   }
   for (const { path, before, after } of edits) {
@@ -104,7 +101,9 @@ export async function init(version: string, preview: boolean, migrate = false): 
     console.log('Run: ' + [manager, ...args].join(' '));
     console.log('The package manager will update node_modules/ and may regenerate ' + lock + '.');
   }
-  console.log('Install and verify the local Lefthook pre-commit hook at ' + hook);
+  if (hook) console.log('Install and verify the local RuleKite pre-commit hook at ' + hook);
+  else console.log('Keep the existing ' + mode + ' installer and Git hook.');
+  console.log('Staged check: ' + managers[manager].check);
   if (preview) return;
   const reason = skippedReason();
   if (reason) throw new Error('Cannot initialize hooks in this environment: ' + reason);
@@ -118,7 +117,6 @@ export async function init(version: string, preview: boolean, migrate = false): 
   }
   const written: Edit[] = [];
   let installing = false;
-  let installingHook = false;
   try {
     for (const edit of edits) {
       writeFileSync(edit.path, edit.after, { flag: edit.before === undefined ? 'wx' : 'w' });
@@ -134,20 +132,25 @@ export async function init(version: string, preview: boolean, migrate = false): 
         execFileSync(manager, args, { stdio: 'inherit' });
       }
     }
-    const installed = localPackage('rulekite');
-    if (!installed || /^0\.[012]\./.test(installed)) {
-      throw new Error('Install RuleKite 0.3.0 or later to use this initializer.');
+    if (!installedCli()) throw new Error('Install RuleKite 0.4.0 or later to use this initializer.');
+    if (integration(read('package.json') ?? '') !== mode) throw new Error('Hook manager changed during installation.');
+    if (mode === 'native') installHook();
+    else {
+      if (!localCommandReady()) throw new Error('The local RuleKite command is missing. Reinstall dependencies.');
+      const { edit } = externalPlan(mode);
+      if (edit.before !== edit.after) throw new Error('The hook configuration changed during installation.');
     }
-    installingHook = true;
-    installHook();
   } catch (error) {
-    if (installingHook && hookBefore === undefined) restore(hook, hookBefore, () => !hookConflict());
     if (installing) restore(lock, lockBefore, () => true);
     for (const file of written.reverse()) {
       restore(file.path, file.before, current => current === file.after);
     }
     if (installing) console.error('Check node_modules and rerun your usual install if needed.');
     throw error;
+  }
+  if (issue) {
+    console.log('RuleKite configured. ' + issue + ' Then run rulekite doctor.');
+    return;
   }
   console.log('RuleKite is ready. Stage your changes, then run ' + managers[manager].check + '.');
 }

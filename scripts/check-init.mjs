@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { author, checkCommits } from './check-hooks.mjs';
 
 // Test the unpublished package with registry build permissions. pnpm treats file: overrides differently.
 export async function withRegistry(archive, manifest, verify) {
@@ -42,7 +43,7 @@ export async function checkInit(run, base, manifest, environment, registry, requ
   const seed = join(root, 'seed');
   mkdirSync(seed, { recursive: true });
   const env = {
-    ...environment, CI: '', LEFTHOOK: '', NODE_ENV: 'development',
+    ...environment, CI: '', RULEKITE: '', NODE_ENV: 'development',
     npm_config_registry: registry, pnpm_config_registry: registry,
     XDG_CACHE_HOME: join(root, 'cache'), pnpm_config_cache_dir: join(root, 'cache'),
     pnpm_config_store_dir: join(root, 'store'),
@@ -75,7 +76,6 @@ export async function checkInit(run, base, manifest, environment, registry, requ
   const pkg = join(seed, 'package.json');
   writeFileSync(pkg, source);
   writeFileSync(join(seed, 'pnpm-workspace.yaml'), 'storeDir: ../store\n');
-  writeFileSync(join(seed, 'lefthook.yml'), 'pre-commit:\n  jobs:\n    - name: prior\n      run: echo prior-hook\n');
   assert.match(await pnpm(seed, dlx, { input: 'n\n' }), /Cancelled/);
   assert.equal(readFileSync(pkg, 'utf8'), source);
   assert.ok(!existsSync(join(seed, 'node_modules')));
@@ -83,8 +83,9 @@ export async function checkInit(run, base, manifest, environment, registry, requ
 
   assert.match(await pnpm(seed, dlx, { input: 'yes\n' }), /RuleKite is ready/);
   const installed = JSON.parse(readFileSync(pkg, 'utf8'));
-  assert.equal(installed.devDependencies.rulekite, manifest.version);
-  assert.ok(installed.devDependencies.lefthook);
+  assert.deepEqual(installed.devDependencies, { rulekite: manifest.version });
+  assert.ok(!existsSync(join(seed, 'lefthook.yml')));
+  assert.doesNotMatch(readFileSync(join(seed, 'pnpm-workspace.yaml'), 'utf8'), /lefthook/i);
   if (auto) {
     assert.deepEqual(installed.scripts, scripts);
     assert.equal(installed.rulekite.autoInstall, true);
@@ -93,8 +94,7 @@ export async function checkInit(run, base, manifest, environment, registry, requ
   }
   assert.match(await pnpm(seed, dlx), /already configured/);
   assert.ok(existsSync(hook(seed)));
-  const author = ['-c', 'user.name=Test Author', '-c', 'user.email=test@example.invalid'];
-  await git(seed, ['add', 'package.json', 'lefthook.yml', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']);
+  await git(seed, ['add', 'package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']);
   await git(seed, [...author, 'commit', '-q', '-m', 'Configure hooks']);
 
   const cwd = await clone('second checkout');
@@ -102,20 +102,22 @@ export async function checkInit(run, base, manifest, environment, registry, requ
   assert.match(readFileSync(join(cwd, 'prepare.txt'), 'utf8'), /previous-prepare/);
   assert.match(readFileSync(join(cwd, 'postinstall.txt'), 'utf8'), /previous-postinstall/);
   assert.ok(existsSync(hook(cwd)));
-  const annotated = readFileSync(hook(cwd), 'utf8').replace('#!/bin/sh', '#!/bin/sh\n# preserve this comment');
+  const cli = (args, status = 0) => pnpm(cwd, ['exec', 'rulekite', ...args], { status });
+  const original = readFileSync(hook(cwd), 'utf8');
+  await cli(['doctor']);
+  unlinkSync(hook(cwd));
+  await cli(['doctor'], 1);
+  assert.ok(!existsSync(hook(cwd)));
+  await cli(['doctor', '--fix']);
+  assert.equal(readFileSync(hook(cwd), 'utf8'), original);
+  await cli(['doctor']);
+  await checkCommits(git, cwd);
+  const annotated = original + '# preserve this comment\n';
   writeFileSync(hook(cwd), annotated);
-  await pnpm(cwd, ['exec', 'rulekite', 'setup']);
+  await cli(['setup']);
   assert.equal(readFileSync(hook(cwd), 'utf8'), annotated);
-  await pnpm(cwd, ['exec', 'lefthook', 'check-install']);
-
-  writeFileSync(join(cwd, 'demo.ts'), '// ok\n'.repeat(500));
-  await git(cwd, ['add', 'demo.ts']);
-  const commit = await git(cwd, [...author, 'commit', '-m', 'Initial files']);
-  assert.match(commit, /prior-hook/);
-  assert.match(commit, /No violations/);
-  writeFileSync(join(cwd, 'demo.ts'), '// ok\n'.repeat(501));
-  await git(cwd, ['add', 'demo.ts']);
-  assert.match(await git(cwd, [...author, 'commit', '-m', 'Over limit'], { status: 1 }), /RK001[\s\S]*501 lines/);
+  await cli(['doctor', '--fix'], 1);
+  assert.equal(readFileSync(hook(cwd), 'utf8'), annotated);
 
   const prod = await clone('production');
   await pnpm(prod, [...lock, '--prod']);
@@ -132,12 +134,13 @@ export async function checkInit(run, base, manifest, environment, registry, requ
     assert.ok(existsSync(hook(copy)));
   } else {
     const broken = await clone('invalid');
-    writeFileSync(join(broken, 'lefthook.yml'), 'pre-commit: [broken');
-    assert.match(await pnpm(broken, lock, { status: 1 }), /YAML|validate/i);
-    assert.ok(!existsSync(hook(broken)));
-    await git(broken, ['restore', 'lefthook.yml']);
+    mkdirSync(join(broken, '.git/hooks'), { recursive: true });
+    writeFileSync(hook(broken), 'custom hook');
+    assert.match(await pnpm(broken, lock, { status: 1 }), /pre-commit|custom hook/i);
+    assert.equal(readFileSync(hook(broken), 'utf8'), 'custom hook');
+    unlinkSync(hook(broken));
     await pnpm(broken, lock);
     assert.ok(existsSync(hook(broken)));
   }
-  console.log('Verified pnpm dlx preview, setup, fresh clone, production and real pre-commit checks.');
+  console.log('Verified pnpm dlx preview, setup, doctor, fresh clone, production and real pre-commit checks.');
 }

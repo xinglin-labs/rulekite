@@ -1,5 +1,6 @@
 import { isLiteral, isNode, parseScript, reference, type Program } from '../path-case/scripts.js';
 import { createResolver } from './graph/resolve.js';
+import { hasFixedExports } from './modules.js';
 import { isScript } from './graph/settings.js';
 
 function valueImports(program: Program, text: string) {
@@ -50,10 +51,13 @@ function valueImports(program: Program, text: string) {
 // Only skip parsing when no candidate could point at a changed module. Comments,
 // types and strings can add candidates, but the AST must confirm every edge.
 function possibleImports(text: string): string[] | undefined {
+  if (/\b(?:import|require)\s*\(\s*\(/.test(text)) return; // Parenthesized argument.
   const result = [];
-  for (const match of text.matchAll(/\b(?:from|import|require)\s*\(?\s*(['"`/(])/g)) {
+  // A static "from" must be followed by a string. In particular,
+  // Array.from(...) is not a reason to parse an unrelated module.
+  for (const match of text.matchAll(/\b(?:from\s*|(?:import|require)\s*(?:\(\s*)?)(['"`/])/g)) {
     const quote = match[1]!;
-    if (quote === '/' || quote === '(') return; // Interleaved comments or nested parentheses.
+    if (quote === '/') return; // Interleaved comments.
     const start = match.index + match[0].length;
     const end = text.indexOf(quote, start);
     if (end < 0) return;
@@ -230,6 +234,25 @@ export class ModuleGraph {
         }
       }
     }
+  }
+
+  // Overestimate which callers can see a different value through an import.
+  // Always include the changed modules themselves and every alternate route.
+  // The full caller walk still verifies edges, including those past a fixed
+  // export. Only unchanged callers with no possible difference avoid rendering.
+  possibleChanges(changed: ReadonlySet<string>, previous: ModuleGraph) {
+    const paths = new Set(changed);
+    if (!paths.size) return paths;
+    const edges = this.reverse ??= this.reverseEdges();
+    for (const file of paths) {
+      const callers = edges.get(file);
+      if (!callers) continue;
+      const text = this.files.get(file);
+      if (text && text === previous.files.get(file) && /\bclass\b/.test(text) && !this.isWeb(file) &&
+          !previous.isWeb(file) && hasFixedExports(this.read(file))) continue;
+      for (const caller of callers) paths.add(caller);
+    }
+    return paths;
   }
 
   // An unchanged import can acquire, lose or change its target. Compare the

@@ -24,8 +24,13 @@ export function checkNesting(
   const historical = createAnalyzer(previous);
   const changed = now.retargeted(previous);
   for (const path of edited) if (isScript(path)) changed.add(path);
+  const possible = now.possibleChanges(changed, previous);
   for (const path of now.callers(changed)) {
     if (!now.isWeb(path)) continue;
+    // Every caller is still visited. Skip the two identical renders only
+    // when neither its inputs nor its JSX/factory eligibility could differ.
+    if (!possible.has(path) && previous.isWeb(path) &&
+        now.mayUseFactory(path) === previous.mayUseFactory(path)) continue;
     if (edited.has(path)) checked.add(path);
     const issues = inspect(path);
     if (!issues.size) continue;

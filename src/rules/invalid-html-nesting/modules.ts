@@ -15,6 +15,30 @@ export function isElementFactory(source: string, name: string): boolean {
     (/^react\/jsx(?:-dev)?-runtime$/.test(source) && ['jsx', 'jsxs', 'jsxDEV'].includes(name));
 }
 
+// A module made solely of lazy declarations cannot expose its imports if
+// it exports only types or classes the interpreter always maps to unknown.
+// Re-exports, calls with effects and all other forms require full analysis.
+export function hasFixedExports(program: t.Program | undefined): boolean {
+  return !!program && program.body.every(node => {
+    switch (node.type) {
+      case 'ImportDeclaration':
+      case 'TSInterfaceDeclaration':
+      case 'TSTypeAliasDeclaration':
+      case 'FunctionDeclaration':
+      case 'VariableDeclaration':
+      case 'ClassDeclaration':
+        return true;
+      case 'ExportNamedDeclaration':
+        if (node.exportKind === 'type') return true;
+        if (node.specifiers.length || node.source) return false;
+        if (node.declaration?.type !== 'ClassDeclaration' || node.declaration.superClass) return false;
+        return node.declaration.body.body.every(member =>
+          !('computed' in member && member.computed) && !('key' in member && keyOf(member.key) === 'render'));
+      default: return false;
+    }
+  });
+}
+
 export class Modules {
   private readonly loaded = new Map<string, Module>();
   constructor(private readonly graph: ModuleGraph, private readonly evaluate: Evaluate) {}

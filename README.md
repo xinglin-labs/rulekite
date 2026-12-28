@@ -186,9 +186,11 @@ New or renamed directory names cannot contain uppercase letters or spaces. Names
 
 RuleKite checks each parent directory that appears in a staged regular file's path and was absent from `HEAD`. On the first commit, all directories are new. Adding a file to an existing `src/UserProfile/` leaves that directory alone. Adding `src/UserProfile/New Tab/icon.svg` flags only `New Tab`.
 
-Files of any type can introduce a directory. Built-in path exclusions, `files.exclude` and `rules.lowercase-directories.exclude` apply. The rule reads paths only, so a file's `@generated` header cannot exempt its directory. There are no rule-specific options.
+Files of any type can introduce a directory. Built-in path exclusions, `files.exclude` and `rules.lowercase-directories.exclude` apply. A file's `@generated` header cannot exempt its directory. There are no rule-specific options.
 
-Under `app/` and `src/app/` at the repository root, the rule exempts Next.js route groups, dynamic segments, catch-all segments, optional catch-all segments and private folders. Examples include `(auth)`, `[listId]`, `[...path]`, `[[...rest]]` and `_components`. The exemption applies only to that segment. A new `src/app/(auth)/UserProfile/` still fails on `UserProfile`.
+Under `app/` and `src/app/` at the repository root or in a recognized nested Next.js project, the rule exempts Next.js route groups, dynamic segments, catch-all segments, optional catch-all segments and private folders. Examples include `(auth)`, `[listId]`, `[...path]`, `[[...rest]]` and `_components`. The exemption applies only to that segment. A new `src/app/(auth)/UserProfile/` still fails on `UserProfile`.
+
+For a nested project, the Git index must contain a `next.config.js`, `next.config.mjs`, `next.config.ts` or `next.config.mts` file at its root, or a `package.json` there declaring `next` as a dependency (including dev, peer or optional dependencies). RuleKite never executes the config. For example, `packages/web/next.config.ts` allows `packages/web/src/app/blog/[[...mdxPath]]/`. It does not exempt a sibling package or an unrelated directory named `app`. The two repository-level app roots need no marker.
 
 ## Configuration
 

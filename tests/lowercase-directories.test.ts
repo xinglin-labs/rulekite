@@ -5,8 +5,9 @@ import { lowercaseDirectories } from '../src/rules/lowercase-directories.js';
 function check(paths: string[], existing: string[] = [], exclude: string[] = []) {
   const readHead = vi.fn(() => new Set(existing));
   const staged = paths.map(path => ({ path, added: true }));
-  const result = lowercaseDirectories(staged, exclude, readHead);
-  return { ...result, readHead };
+  const readIndex = vi.fn(() => []);
+  const result = lowercaseDirectories(staged, exclude, readHead, readIndex);
+  return { ...result, readHead, readIndex };
 }
 
 describe('lowercase-directories', () => {
@@ -53,7 +54,7 @@ describe('lowercase-directories', () => {
     expect(readHead).not.toHaveBeenCalled();
   });
 
-  it('only exempts complete Next.js segments under repository app roots', () => {
+  it('requires a project marker outside repository app roots', () => {
     const { findings } = check([
       'app/(Account)/[itemId]/[...slugPath]/[[...moreItems]]/_Private/Bad/page.tsx',
       'src/app/(Account)/[itemId]/_Private/page.tsx', 'app/[name]Suffix/page.tsx',
@@ -65,11 +66,35 @@ describe('lowercase-directories', () => {
     ]);
   });
 
+  it('avoids index lookups for ordinary, existing, excluded and repository-root directories', () => {
+    const { findings, readIndex } = check([
+      'web/app/Bad/page.tsx', 'site/app/[existingId]/page.tsx', 'demo/app/[ignoredId]/page.tsx',
+      'app/[postId]/page.tsx', 'src/app/[[...mdxPath]]/page.tsx', 'components/[userId]/index.ts',
+    ], ['site/app/[existingId]'], ['demo/**']);
+    expect(findings.map(item => item.path)).toEqual(['web/app/Bad', 'components/[userId]']);
+    expect(readIndex).not.toHaveBeenCalled();
+  });
+
+  it('shares one index lookup across nested projects and ignores unrelated manifests', () => {
+    const readIndex = vi.fn(() => [
+      { path: 'site/next.config.mts', oid: 'unused' },
+      { path: 'site/package.json', oid: 'unused' },
+      { path: 'docs/next.config.js', oid: 'unused' },
+      { path: 'other/package.json', oid: 'unused' },
+    ]);
+    const paths = [
+      'site/app/[postId]/page.tsx', 'docs/src/app/[[...mdxPath]]/page.tsx', 'tools/app/[toolId]/page.tsx',
+    ];
+    const result = lowercaseDirectories(paths.map(path => ({ path, added: true })), [], () => new Set(), readIndex);
+    expect(result.findings.map(item => item.path)).toEqual(['tools/app/[toolId]']);
+    expect(readIndex).toHaveBeenCalledTimes(1);
+  });
+
   it('skips modifications and root-level files before querying history', () => {
     const readHead = vi.fn(() => new Set<string>());
     const result = lowercaseDirectories([
       { added: false, path: 'Bad/Existing.js' }, { added: true, path: 'New File.txt' },
-    ], [], readHead);
+    ], [], readHead, () => []);
     expect(result.directoryPaths).toBe(0);
     expect(readHead).not.toHaveBeenCalled();
   });

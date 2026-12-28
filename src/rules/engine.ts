@@ -121,7 +121,7 @@ export function checkStaged(): number {
   }
   if (directories.level !== 'off') {
     const { directoryPaths, ...group } = lowercaseDirectories(
-      staged, exclusionsFor(settings, directories), headDirectories,
+      staged, exclusionsFor(settings, directories), headDirectories, files,
     );
     result.directoryPaths = directoryPaths;
     if (group.findings.length) result.violations.push({ ...group, level: directories.level });

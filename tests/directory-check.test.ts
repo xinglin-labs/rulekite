@@ -70,7 +70,7 @@ describe('lowercase-directories staged checks', () => {
     expect(check().status).toBe(0);
   });
 
-  it('exempts only special segments under the two Next.js app roots', () => {
+  it('keeps the two repository app roots and rejects unmarked nested apps', () => {
     stage('src/app/(Auth)/[listId]/_Private/[[...restPath]]/page.tsx');
     stage('app/[...filePath]/page.tsx');
     expect(check().status).toBe(0);
@@ -84,6 +84,85 @@ describe('lowercase-directories staged checks', () => {
     expect(result.output).toContain('"packages/web/app/[listId]":');
     expect(result.output).toContain('"src/components/_Private":');
     expect(result.output).not.toContain('"src/app/(Auth)/[listId]":');
+  });
+
+  it('recognizes the nested Lensmor app without exempting its ordinary directories', () => {
+    const root = 'src/features/agent/deerflow/native';
+    stage(root + '/next.config.js', 'throw new Error("Do not execute project config");');
+    git('commit', '-qm', 'Existing nested Next.js project');
+    stage(root + '/src/app/[lang]/docs/[[...mdxPath]]/page.tsx');
+    stage(root + '/src/app/blog/[[...mdxPath]]/page.tsx');
+    expect(check().status).toBe(0);
+
+    const bad = root + '/src/app/blog/[[...mdxPath]]/Post Card';
+    stage(bad + '/icon.svg');
+    const result = check();
+    expect(result.status).toBe(1);
+    expect(result.output).toContain(JSON.stringify(bad) + ':');
+    expect(result.output.match(/contains uppercase/g)).toHaveLength(1);
+  });
+
+  it('uses the indexed dependency declaration, not the checkout or a sibling package', () => {
+    const manifest = 'packages/web/package.json';
+    const route = 'packages/web/app/[listId]';
+    const next = '{"dependencies":{"next":"^16.0.0"}}';
+    stage(manifest, next);
+    stage(route + '/page.tsx');
+    mkdirSync(path('packages/web'), { recursive: true });
+    writeFileSync(path(manifest), '{}');
+    expect(check().status).toBe(0);
+
+    stage(manifest, '{"dependencies":{"next-themes":"latest"}}');
+    writeFileSync(path(manifest), next);
+    stage('packages/other/package.json', next);
+    stage('packages/other/src/app/[...filePath]/page.tsx');
+    const result = check();
+    expect(result.status).toBe(1);
+    expect(result.output).toContain(JSON.stringify(route) + ':');
+    expect(result.output).not.toContain('[...filePath]');
+  });
+
+  it('limits nested exceptions to actual app roots and regular indexed markers', () => {
+    stage('web/next.config.mjs');
+    stage('web/app/(Account)/[userId]/_Private/page.tsx');
+    stage('web/src/components/[userId]/index.ts');
+    stage('web/tools/app/[userId]/page.tsx');
+    stage('other/next.config.ts', '../web/next.config.mjs', '120000');
+    stage('other/app/[userId]/page.tsx');
+    stage('docs/package.json', '{');
+    stage('docs/app/[userId]/page.tsx');
+    const result = check();
+    expect(result.status).toBe(1);
+    expect(result.output).not.toContain('web/app/');
+    for (const parent of ['web/src/components', 'web/tools/app', 'other/app', 'docs/app']) {
+      expect(result.output).toContain('"' + parent + '/[userId]":');
+    }
+  });
+
+  it('ignores untracked and intent-to-add configs and does not require content rules', () => {
+    stage('rulekite.jsonc', JSON.stringify({ rules: {
+      'max-file-lines': { level: 'off' }, 'import-path-case': { level: 'off' },
+      'asset-path-case': { level: 'off' }, 'invalid-html-nesting': { level: 'off' },
+    } }));
+    stage('src/site/app/[userId]/page.tsx');
+    mkdirSync(path('src/site'));
+    writeFileSync(path('src/site/next.config.js'), '');
+    expect(check().status).toBe(1);
+    git('add', '-N', 'src/site/next.config.js');
+    expect(check()).toMatchObject({ status: 1, output: expect.stringContaining('"src/site/app/[userId]":') });
+    git('add', 'src/site/next.config.js');
+    expect(check().status).toBe(0);
+  });
+
+  it('handles a nested project rename and staged removal of its Next.js marker', () => {
+    stage('site/next.config.ts');
+    stage('site/app/posts/index.md');
+    git('commit', '-qm', 'Static route');
+    move('site/app/posts/index.md', 'site/app/[postId]/index.md');
+    expect(check().status).toBe(0);
+
+    git('update-index', '--force-remove', 'site/next.config.ts');
+    expect(check()).toMatchObject({ status: 1, output: expect.stringContaining('"site/app/[postId]":') });
   });
 
   it('uses staged levels and exclusions even when all content rules are off', () => {

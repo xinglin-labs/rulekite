@@ -12,8 +12,9 @@ const installer = join(root, 'dist/install.mjs');
 const base = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
 const config = 'pre-commit:\n  jobs:\n    - run: pnpm exec rulekite check --staged\n';
 const hook = '.git/hooks/pre-commit';
+const version: string = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 const manifest = {
-  devDependencies: { rulekite: '0.4.0' },
+  devDependencies: { rulekite: version },
 };
 const optIn = '{\n  // Enable the native hook\n  "hooks": { "autoInstall": true },\n}\n';
 let repo: string;
@@ -133,7 +134,7 @@ describe('strict installation', () => {
     const incomplete = join(repo, 'node_modules/incomplete');
     mkdirSync(join(incomplete, 'dist'), { recursive: true });
     write('node_modules/incomplete/schema.json', '{}');
-    write('node_modules/incomplete/package.json', '{"name":"rulekite","version":"0.4.0","type":"module"}');
+    write('node_modules/incomplete/package.json', JSON.stringify({ name: 'rulekite', version, type: 'module' }));
     rmSync(file('node_modules/rulekite'), { recursive: true });
     renameSync(incomplete, file('node_modules/rulekite'));
     const script = file('node_modules/rulekite/dist/install.mjs');

@@ -8,8 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { inspectNativeHook, installHook, preCommitPath, setup } from '../src/init/setup.js';
 
 const original = process.cwd();
-const pkg = '{"name":"rulekite","version":"0.4.0"}';
-const adopted = '{"devDependencies":{"rulekite":"0.4.0"}}';
+const version: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+const pkg = JSON.stringify({ name: 'rulekite', version });
+const adopted = JSON.stringify({ devDependencies: { rulekite: version } });
 const hook = '.git/hooks/pre-commit';
 let root: string;
 
@@ -72,9 +73,11 @@ describe('native hook ownership', () => {
     expect(readFileSync(hook, 'utf8')).toContain('# Managed by RuleKite (pre-commit v1)');
   });
 
-  it('never overwrites even a marked script that was edited', () => {
+  it.each(['appended', 'replaced'])('never overwrites a marked script with %s content', kind => {
     installHook();
-    const edited = readFileSync(hook, 'utf8') + 'echo custom\n';
+    const original = readFileSync(hook, 'utf8');
+    const edited = kind === 'appended' ? original + 'echo custom\n' : original.replace('check --staged', 'check --broken');
+    expect(edited).not.toBe(original);
     writeFileSync(hook, edited);
     expect(inspectNativeHook().state).toBe('conflict');
     expect(() => installHook()).toThrow(/modified/);

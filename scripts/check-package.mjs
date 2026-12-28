@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { checkInit, withRegistry } from './check-init.mjs';
-import { checkManagers } from './check-hooks.mjs';
+import { checkHusky } from './check-hooks.mjs';
 
 const execute = promisify(execFile);
 const cwd = mkdtempSync(join(realpathSync(tmpdir()), 'rulekite-package-'));
@@ -91,7 +91,7 @@ try {
   await run('git', ['add', 'card.tsx']);
   await checkIndex(1, /RuleKite \[error\] invalid-html-nesting[\s\S]*<button> inside <button>/);
   console.log('Verified ' + pkg.id + ' contents, installation and staged checks.');
-  await checkManagers(run, cwd, env, pkg.filename);
+  await checkHusky(run, cwd, env, pkg.filename);
   await withRegistry(join(cwd, pkg.filename), manifest, async registry => {
     await checkInit(run, cwd, manifest, env, registry);
     for (const version of process.argv.slice(2)) {

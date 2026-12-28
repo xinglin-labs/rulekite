@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { assertNoLegacyConfig, readConfig } from '../config.js';
 import { readWorkingConfig } from './config.js';
-import { externalPlan, localCommandReady } from './external.js';
+import { huskyPlan, localCommandReady } from './husky.js';
 import { integration, read } from './managers.js';
 import { inspectNativeHook, installHook, installedCli, repoRoot, skippedReason } from './setup.js';
 
@@ -21,22 +21,18 @@ function diagnose(fix: boolean) {
   if (!version) throw new Error('Install the project development dependencies and a local RuleKite release with rulekite.jsonc support.');
   console.log('Local RuleKite: ' + version);
 
-  if (mode !== 'native') {
-    const { edit, issue } = externalPlan(mode);
+  if (mode === 'Husky') {
+    const { edit, issue } = huskyPlan();
     if (edit.before !== edit.after) throw new Error('Missing staged check in ' + edit.path + '. Run rulekite init.');
     if (issue) throw new Error(issue);
-    const name = mode.toLowerCase();
-    if ((pkg.devDependencies?.[name] || pkg.dependencies?.[name]) && !existsSync('node_modules/' + name + '/package.json')) {
-      throw new Error('Missing local ' + mode + ' dependency. Reinstall the project dependencies.');
+    if ((pkg.devDependencies?.husky || pkg.dependencies?.husky) && !existsSync('node_modules/husky/package.json')) {
+      throw new Error('Missing local Husky dependency. Reinstall the project dependencies.');
     }
     if (!localCommandReady()) {
       throw new Error('Missing local RuleKite command. Reinstall the development dependencies.');
     }
-    if (mode === 'Husky' && process.env.HUSKY === '0') throw new Error('Husky is disabled by HUSKY=0.');
-    if (mode === 'Lefthook' && /^(0|false)$/.test(process.env.LEFTHOOK ?? '')) {
-      throw new Error('Lefthook is disabled by LEFTHOOK.');
-    }
-    console.log(mode + ' pre-commit dispatcher and staged check are configured.');
+    if (process.env.HUSKY === '0') throw new Error('Husky is disabled by HUSKY=0.');
+    console.log('Husky pre-commit dispatcher and staged check are configured.');
     return;
   }
 

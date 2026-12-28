@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline';
 import { createTwoFilesPatch } from 'diff';
 import { readConfig } from '../config.js';
 import { readWorkingConfig } from './config.js';
-import { externalPlan, localCommandReady } from './external.js';
+import { huskyPlan, localCommandReady } from './husky.js';
 import { integration, read } from './managers.js';
 import { managers, updateConfig, updateManifest, type Manager } from './manifest.js';
 import { configurePnpm, pnpmVersion } from './pnpm.js';
@@ -33,8 +33,8 @@ function plan(version: string, migrate: boolean) {
     { path: 'package.json', before: manifest, after: text },
     { path: 'rulekite.jsonc', before: config, after: updateConfig(config, automatic) },
   ];
-  const external = mode === 'native' ? undefined : externalPlan(mode);
-  if (external) files.push(external.edit);
+  const husky = mode === 'Husky' ? huskyPlan() : undefined;
+  if (husky) files.push(husky.edit);
   if (manager === 'pnpm') {
     const path = 'pnpm-workspace.yaml';
     const before = read(path);
@@ -43,12 +43,12 @@ function plan(version: string, migrate: boolean) {
   }
   const lock = managers[manager].lock;
   const hook = native ? preCommitPath() : undefined;
-  const install = dependenciesChanged || !installedCli() || (!!external && !localCommandReady());
+  const install = dependenciesChanged || !installedCli() || (!!husky && !localCommandReady());
   const globalCacheChange = automatic && !pnpmVersion(packageManager).selectiveCache &&
     files.some(edit => edit.path === 'pnpm-workspace.yaml' && edit.before !== edit.after);
   return {
     root, manager, automatic, globalCacheChange, files, install, lock,
-    lockBefore: read(lock), hook, native, mode, issue: external?.issue,
+    lockBefore: read(lock), hook, native, mode, issue: husky?.issue,
   };
 }
 
@@ -157,7 +157,7 @@ export async function init(version: string, preview: boolean, migrate = false): 
     if (mode === 'native') installHook();
     else {
       if (!localCommandReady()) throw new Error('The local RuleKite command is missing. Reinstall dependencies.');
-      const { edit } = externalPlan(mode);
+      const { edit } = huskyPlan();
       if (edit.before !== edit.after) throw new Error('The hook configuration changed during installation.');
     }
   } catch (error) {

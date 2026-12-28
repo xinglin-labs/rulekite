@@ -104,14 +104,13 @@ describe('init preview and confirmation', () => {
     expect(text('rulekite.jsonc')).toBe('{"hooks":{"autoInstall":4}}');
   });
 
-  it('supports a non-interactive preview and an existing hidden config', () => {
-    write('.lefthook.yaml', 'pre-push: { jobs: [] }\n');
+  it('supports a non-interactive preview without writing files', () => {
     const result = run(['init', '--dry-run'], 'yes\n', { CI: 'true' });
     expect(result.status).toBe(0);
-    expect(result.output).toContain('+++ b/.lefthook.yaml');
+    expect(result.output).toContain('+++ b/rulekite.jsonc');
     expect(result.output).not.toContain('Apply these changes?');
-    expect(text('.lefthook.yaml')).toBe('pre-push: { jobs: [] }\n');
-    expect(existsSync(file('lefthook.yml'))).toBe(false);
+    expect(text('package.json')).toBe(original);
+    expect(existsSync(file('rulekite.jsonc'))).toBe(false);
   });
 
   it.each([
@@ -123,13 +122,15 @@ describe('init preview and confirmation', () => {
     expect(run(['init', '--dry-run']).output).toContain(check);
   });
 
-  it('preserves the selected Lefthook version and upgrades the old CLI', () => {
-    write('package.json', '{"devDependencies":{"lefthook":"2.3.1","rulekite":"0.1.0"}}\n');
+  it('preserves unrelated dependencies when upgrading an old CLI', () => {
+    const scripts = { prepare: 'rulekite setup' };
+    const source = JSON.stringify({ devDependencies: { typescript: '5.9.3', rulekite: '0.1.0' }, scripts }) + '\n';
+    write('package.json', source);
     const result = run(['init', '--dry-run']);
     const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
     expect(result.status).toBe(0);
-    expect(result.output).toContain('+' + JSON.stringify({ devDependencies: { lefthook: '2.3.1', rulekite: version } }));
-    expect(result.output).not.toContain('2.3.3');
+    expect(result.output).toContain('+' + JSON.stringify({ devDependencies: { typescript: '5.9.3', rulekite: version }, scripts }));
+    expect(text('package.json')).toBe(source);
   });
 
   it('requires another review when a file changes while waiting for confirmation', async () => {
@@ -148,7 +149,7 @@ describe('init preview and confirmation', () => {
     expect(status).toBe(2);
     expect(output).toContain('project changed');
     expect(text('package.json')).toBe(changed);
-    expect(existsSync(file('lefthook.yml'))).toBe(false);
+    expect(existsSync(file('rulekite.jsonc'))).toBe(false);
   });
 
   it('restores the files and lock after a failed installation', () => {
@@ -166,27 +167,25 @@ describe('init preview and confirmation', () => {
     expect(text('package.json')).toBe(original);
     expect(text('pnpm-lock.yaml')).toBe(lock);
     expect(existsSync(file('rulekite.jsonc'))).toBe(false);
-    expect(existsSync(file('lefthook.yml'))).toBe(false);
     expect(existsSync(file('pnpm-workspace.yaml'))).toBe(false);
   });
 
   it('rolls back after concurrent edits while preserving user changes', () => {
-    const source = '{"devDependencies":{"lefthook":"2.3.3"}}\n';
-    write('package.json', source);
-    write('lefthook.yml', 'pre-commit: { jobs: [] }\n');
+    const config = 'allowBuilds:\n  sharp: true\n';
+    write('pnpm-workspace.yaml', config);
     if (process.platform === 'win32') {
-      write('pnpm.cmd', '@echo # edited>lefthook.yml\r\n@exit /b 1\r\n');
+      write('pnpm.cmd', '@echo # edited>pnpm-workspace.yaml\r\n@exit /b 1\r\n');
     } else {
-      write('pnpm', '#!/bin/sh\necho "# edited" > lefthook.yml\nexit 1\n');
+      write('pnpm', '#!/bin/sh\necho "# edited" > pnpm-workspace.yaml\nexit 1\n');
       chmodSync(file('pnpm'), 0o755);
     }
     const result = run(['init'], 'yes\n', { PATH: cwd + delimiter + process.env.PATH });
     expect(result.status).toBe(2);
-    expect(result.output).toContain('Review lefthook.yml manually');
-    expect(text('package.json')).toBe(source);
-    expect(text('lefthook.yml').trim()).toBe('# edited');
+    expect(result.output).toContain('Review pnpm-workspace.yaml manually');
+    expect(text('package.json')).toBe(original);
+    expect(text('pnpm-workspace.yaml').trim()).toBe('# edited');
     expect(existsSync(file('rulekite.jsonc'))).toBe(false);
-    expect(existsSync(file('pnpm-workspace.yaml'))).toBe(false);
+    expect(existsSync(file('.git/hooks/pre-commit'))).toBe(false);
   });
 });
 
@@ -201,6 +200,19 @@ describe('conflict handling and hook protection', () => {
       expect(text('package.json')).toBe(source);
     },
   );
+
+  it.each(['lefthook.yml', '.lefthook.yaml', '.config/lefthook.json'])('leaves %s for manual integration', path => {
+    mkdirSync(file('.config'));
+    const content = '{}\n';
+    write(path, content);
+    const result = run(['init'], 'yes\n');
+    expect(result).toMatchObject({ status: 2, output: expect.stringMatching(/rulekite check --staged.*manually/) });
+    expect(result.output).not.toContain('Apply these changes?');
+    expect(text(path)).toBe(content);
+    expect(text('package.json')).toBe(original);
+    expect(existsSync(file('.git/hooks/pre-commit'))).toBe(false);
+    expect(existsSync(file('rulekite.jsonc'))).toBe(false);
+  });
 
   it.each(process.platform === 'win32' ? ['modified'] : ['modified', 'non-executable'])('preserves a %s hook with a Lefthook marker', kind => {
     const path = '.git/hooks/pre-commit';

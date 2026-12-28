@@ -39,65 +39,62 @@ export async function checkCommits(git, cwd, managed = false) {
   }
 }
 
-export async function checkManagers(run, base, environment, archive) {
+export async function checkHusky(run, base, environment, archive) {
   const env = {
-    ...environment, CI: '', LEFTHOOK: '', HUSKY: '', RULEKITE: '', NODE_ENV: 'development',
+    ...environment, CI: '', HUSKY: '', RULEKITE: '', NODE_ENV: 'development',
     XDG_CONFIG_HOME: join(base, 'config'),
   };
   const exec = async (cwd, command, args, options) => (await run(command, args, { cwd, env, ...options })).output;
   const git = (cwd, args, options) => exec(cwd, 'git', args, options);
-  for (const [manager, version] of [['husky', '9.1.7'], ['lefthook', '2.3.3']]) {
-    const husky = manager === 'husky';
-    const cwd = join(base, 'existing ' + manager);
-    const config = join(cwd, husky ? '.husky/pre-commit' : 'lefthook.yml');
-    const dispatcher = join(cwd, husky ? '.husky/_/pre-commit' : '.git/hooks/pre-commit');
-    const file = join(cwd, 'package.json');
-    const pkg = {
-      name: 'existing-' + manager, private: true,
-      scripts: { prepare: husky ? 'husky' : 'lefthook install' },
-      devDependencies: { [manager]: version, rulekite: 'file:../' + archive },
-    };
-    const prior = husky ? 'node prior.cjs\n' : 'pre-commit:\n  jobs:\n    - name: prior\n      run: node prior.cjs\n';
-    mkdirSync(cwd);
-    await git(cwd, ['init', '-q']);
-    writeFileSync(file, JSON.stringify(pkg) + '\n');
-    if (husky) mkdirSync(join(cwd, '.husky'));
-    writeFileSync(config, prior);
-    writeFileSync(join(cwd, 'prior.cjs'), [
-      "const fs = require('node:fs');",
-      "if (!fs.existsSync('prior-mode')) process.exit(0);",
-      "if (fs.readFileSync('prior-mode', 'utf8') === 'reject') {",
-      "  console.error('prior-hook-rejected');",
-      '  process.exit(1);',
-      '}',
-      "fs.appendFileSync('demo.ts', '// added by prior job\\n');",
-      "require('node:child_process').execFileSync('git', ['add', 'demo.ts']);",
-    ].join('\n'));
+  const cwd = join(base, 'existing husky');
+  const config = join(cwd, '.husky/pre-commit');
+  const dispatcher = join(cwd, '.husky/_/pre-commit');
+  const file = join(cwd, 'package.json');
+  const pkg = {
+    name: 'existing-husky', private: true,
+    scripts: { prepare: 'husky' },
+    devDependencies: { husky: '9.1.7', rulekite: 'file:../' + archive },
+  };
+  const prior = 'node prior.cjs\n';
+  mkdirSync(cwd);
+  await git(cwd, ['init', '-q']);
+  writeFileSync(file, JSON.stringify(pkg) + '\n');
+  mkdirSync(join(cwd, '.husky'));
+  writeFileSync(config, prior);
+  writeFileSync(join(cwd, 'prior.cjs'), [
+    "const fs = require('node:fs');",
+    "if (!fs.existsSync('prior-mode')) process.exit(0);",
+    "if (fs.readFileSync('prior-mode', 'utf8') === 'reject') {",
+    "  console.error('prior-hook-rejected');",
+    '  process.exit(1);',
+    '}',
+    "fs.appendFileSync('demo.ts', '// added by prior job\\n');",
+    "require('node:child_process').execFileSync('git', ['add', 'demo.ts']);",
+  ].join('\n'));
 
-    await exec(cwd, 'npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund']);
-    await exec(cwd, 'npm', ['run', 'prepare']);
-    const original = readFileSync(dispatcher, 'utf8');
-    const cli = (args, options) => exec(cwd, 'node', ['node_modules/rulekite/dist/cli.mjs', ...args], options);
-    await cli(['init', '--dry-run']);
-    assert.equal(readFileSync(config, 'utf8'), prior);
-    await cli(['init'], { input: 'yes\n' });
-    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), pkg);
-    const merged = readFileSync(config, 'utf8');
-    assert.ok(merged.startsWith(prior));
-    assert.match(merged, /rulekite check --staged/);
-    await cli(['init']);
-    assert.equal(readFileSync(config, 'utf8'), merged);
-    await cli(['setup']);
-    await cli(['doctor']);
-    await cli(['doctor', '--fix']);
-    assert.equal(readFileSync(dispatcher, 'utf8'), original);
-    if (husky) assert.ok(!existsSync(join(cwd, '.git/hooks/pre-commit')));
-    await checkCommits(git, cwd, true);
+  await exec(cwd, 'npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund']);
+  await exec(cwd, 'npm', ['run', 'prepare']);
+  const original = readFileSync(dispatcher, 'utf8');
+  const cli = (args, options) => exec(cwd, 'node', ['node_modules/rulekite/dist/cli.mjs', ...args], options);
+  await cli(['init', '--dry-run']);
+  assert.equal(readFileSync(config, 'utf8'), prior);
+  await cli(['init'], { input: 'yes\n' });
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), pkg);
+  const merged = readFileSync(config, 'utf8');
+  assert.ok(merged.startsWith(prior));
+  assert.match(merged, /rulekite check --staged/);
+  await cli(['init']);
+  assert.equal(readFileSync(config, 'utf8'), merged);
+  await cli(['setup']);
+  await cli(['doctor']);
+  await cli(['doctor', '--fix']);
+  assert.equal(readFileSync(dispatcher, 'utf8'), original);
+  assert.ok(!existsSync(join(cwd, '.git/hooks/pre-commit')));
+  await checkCommits(git, cwd, true);
 
-    unlinkSync(dispatcher);
-    await cli(['doctor', '--fix'], { status: 1 });
-    assert.ok(!existsSync(dispatcher));
-    assert.equal(readFileSync(config, 'utf8'), merged);
-    console.log('Verified ' + manager + '@' + version + ' with existing commands and real Git commits.');
-  }
+  unlinkSync(dispatcher);
+  await cli(['doctor', '--fix'], { status: 1 });
+  assert.ok(!existsSync(dispatcher));
+  assert.equal(readFileSync(config, 'utf8'), merged);
+  console.log('Verified husky@' + pkg.devDependencies.husky + ' with existing commands and real Git commits.');
 }

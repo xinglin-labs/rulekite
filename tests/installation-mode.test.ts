@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { parse as parseJsonc } from 'jsonc-parser';
@@ -7,7 +8,7 @@ import { configurePnpm, pnpmVersion } from '../src/init/pnpm.js';
 
 const modern = 'pnpm@12.14.0';
 const old = 'pnpm@10.12.4';
-const version = '0.4.0';
+const version: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const scripts = { prepare: 'echo before', postinstall: 'echo after' };
 
 function update(pkg: object, migrate = false, autoInstall?: boolean) {

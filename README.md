@@ -21,7 +21,9 @@ Use Node.js 22.18+ and a standard `node_modules` layout. Run this once at the Gi
 pnpm dlx rulekite init
 ```
 
-Review the diff and type **y** to apply it. Press Enter to cancel, or use `pnpm dlx rulekite init --dry-run` to preview the plan. RuleKite adds one development dependency, `rulekite`, and creates a minimal `rulekite.jsonc`. Commit the reviewed changes to `package.json`, the lockfile and `rulekite.jsonc` together. If Git ignores the new configuration, `init` warns you. Review the ignore rule or explicitly stage the file with `git add -f rulekite.jsonc`. Fresh clones need the configuration for automatic hook installation.
+Review the diff and type **y** to apply it. Press Enter to cancel, or use `pnpm dlx rulekite init --dry-run` to preview the plan. RuleKite adds one development dependency, `rulekite`, and creates a minimal `rulekite.jsonc`. Commit the reviewed changes to `package.json`, the lockfile and `rulekite.jsonc` together. Include `pnpm-workspace.yaml` or `.husky/pre-commit` if `init` changed them.
+
+If Git ignores the new configuration, `init` warns you. Review the ignore rule or explicitly stage the file with `git add -f rulekite.jsonc`. The pnpm postinstall hook reads `hooks.autoInstall` from this file in fresh clones.
 
 In a fresh clone, install dependencies as usual. For a pnpm project, run
 
@@ -38,10 +40,9 @@ Stage your changes and commit normally. To see the same check before committing,
 | --- | --- |
 | No hook manager | Installs a native Git `pre-commit` hook that runs the local CLI. |
 | Husky 9 | Appends the check to a simple `.husky/pre-commit` script. |
-| Lefthook | Adds the check to a single YAML configuration under `pre-commit.jobs` or `pre-commit.commands`. |
-| Custom hooks, multiple managers or ambiguous configuration | Stops for manual review. |
+| Other hook managers, custom hooks or ambiguous configuration | Stops for manual review and leaves existing hooks untouched. |
 
-Husky and Lefthook keep their own installers. If you manage hooks yourself, run `./node_modules/.bin/rulekite check --staged` once, after any tools that re-stage files. Preserve the exit status of each check so failures block the commit.
+Husky keeps its own installer. If you manage hooks yourself, install `rulekite` as a development dependency and run `./node_modules/.bin/rulekite check --staged` once, after any tools that re-stage files. Preserve the exit status of each check so failures block the commit.
 
 ### Diagnose and repair a checkout
 
@@ -50,7 +51,7 @@ Husky and Lefthook keep their own installers. If you manage hooks yourself, run 
 | `pnpm exec rulekite doctor` | Check the local installation, hook and configuration without changing files or running project jobs. |
 | `pnpm exec rulekite doctor --fix` | Restore a missing native hook and verify it. Install development dependencies first. |
 
-A repeat install can skip lifecycle scripts. If the hook is missing, run `doctor --fix`. It preserves existing hooks and project files. For a missing Husky or Lefthook dispatcher, run the project's hook installer, then check again with `doctor`.
+A repeat install can skip lifecycle scripts. If the hook is missing, run `doctor --fix`. It preserves existing hooks and project files. For a missing Husky dispatcher, run the project's hook installer, then check again with `doctor`.
 
 Git worktrees can share a native hook. It runs the CLI from the checkout where you commit and skips projects that do not declare RuleKite. Make sure your Git client can find Node.js on its PATH.
 
@@ -65,7 +66,7 @@ Git worktrees can share a native hook. It runs the CLI from the checkout where y
 
 On pnpm 10 through 12.13, use `pnpm dlx rulekite init --auto-install` to keep project scripts unchanged. This disables the **whole project's side-effects cache**. On pnpm 12.14+, only RuleKite needs a cache exclusion.
 
-Automatic installation requires a direct development dependency, `hooks.autoInstall: true` in `rulekite.jsonc` and pnpm build permission for RuleKite. The initializer configures these settings. For CLI-only use on pnpm versions that require a build decision, set `allowBuilds.rulekite: false`.
+Automatic installation requires a direct development dependency, `hooks.autoInstall: true` in `rulekite.jsonc` and pnpm build permission for RuleKite. The initializer configures these settings. For CLI-only use with a pnpm `allowBuilds` policy, set `allowBuilds.rulekite: false`.
 
 CI, production, archives without Git metadata and `RULEKITE=0` skip native setup.
 
@@ -276,7 +277,7 @@ pnpm run check:package
 node dist/cli.mjs check --staged
 ```
 
-The test command builds the CLI and runs unit tests and Git integration tests in temporary repositories. Run `pnpm run build` to rebuild the CLI and both installation entry points. Run `pnpm run check:package 10.12.4 12.29.0` to test the tarball with extra consumer versions. The checks use a temporary loopback registry and real Git commits with native hooks, Husky 9.1.7 and Lefthook 2.3.3. CI exercises the package on Linux, macOS and Windows.
+The test command builds the CLI and runs unit tests and Git integration tests in temporary repositories. Run `pnpm run build` to rebuild the CLI and both installation entry points. Run `pnpm run check:package 10.12.4 12.29.0` to test the tarball with extra consumer versions. The checks use a temporary loopback registry and real Git commits with native hooks and Husky 9.1.7. CI exercises the package on Linux, macOS and Windows.
 
 ## License
 

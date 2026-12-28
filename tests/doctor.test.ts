@@ -12,7 +12,7 @@ const cli = join(root, 'dist/cli.mjs');
 const base = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
 const env = {
   ...base, GIT_CONFIG_GLOBAL: '', GIT_CONFIG_NOSYSTEM: '1', CI: '', NODE_ENV: 'development',
-  HUSKY: '', LEFTHOOK: '', RULEKITE: '',
+  HUSKY: '', RULEKITE: '',
 };
 let cwd: string;
 const path = (name: string) => join(cwd, name);
@@ -187,17 +187,22 @@ describe('existing pre-commit managers', () => {
     expect(existsSync(path('target/pre-commit'))).toBe(false);
   });
 
-  it('keeps the Lefthook installer and does not replace an absent dispatcher', () => {
-    const pkg = { ...local, scripts: { prepare: 'lefthook install' } };
+  it.each([
+    { ...local, scripts: { prepare: 'lefthook install' } },
+    { ...local, scripts: { postinstall: 'pnpm exec lefthook install' } },
+    { ...local, devDependencies: { ...local.devDependencies, lefthook: '2' } },
+    { ...local, dependencies: { '@evilmartians/lefthook': '1' } },
+  ])('leaves hook setup to the existing installer without a config file %#', pkg => {
     manifest(pkg);
-    write('lefthook.yml', 'pre-commit:\n  jobs:\n    - run: npm test\n');
-    expect(run(['init']).status).toBe(0);
-    const merged = read('lefthook.yml');
-    expect(merged.indexOf(command)).toBeGreaterThan(merged.indexOf('npm test'));
-    expect(run(['doctor', '--fix'])).toMatchObject({ status: 1, output: expect.stringContaining('lefthook install') });
-    expect(read('lefthook.yml')).toBe(merged);
+    const output = expect.stringMatching(/rulekite check --staged.*manually/);
+    expect(run(['init'])).toMatchObject({ status: 2, output });
+    expect(run(['doctor', '--fix'])).toMatchObject({ status: 1, output });
+    expect(run(['setup'])).toMatchObject({ status: 0, output: expect.stringContaining('skipping') });
     expect(read('package.json')).toBe(JSON.stringify(pkg));
+    expect(existsSync(path('lefthook.yml'))).toBe(false);
+    expect(existsSync(path('rulekite.jsonc'))).toBe(false);
     expect(existsSync(path(hook))).toBe(false);
+    expect(run(['check', '--staged']).status).toBe(0);
   });
 
   it('rejects competing automatic installation in the working config before editing a Husky hook', () => {

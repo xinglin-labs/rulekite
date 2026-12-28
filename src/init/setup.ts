@@ -1,5 +1,4 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { hash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { hasExternalManager, read } from './managers.js';
@@ -117,18 +116,11 @@ export function inspectNativeHook(): HookStatus {
   if (hooks && !hooks.isDirectory()) return conflict('Git hooks path is not a regular directory');
   const hook = lstatSync(path, { throwIfNoEntry: false });
   if (!hook) return { state: 'missing', message: 'Missing RuleKite pre-commit hook' };
-  // Only accept an unchanged current script or the exact hook shipped with 0.4.0.
-  const script = hook.isFile() && hook.size <= Buffer.byteLength(nativeHook) ? readFileSync(path) : undefined;
-  const previous = script?.length === 1242 &&
-    hash('sha256', script) === 'a01ad78069ad6025aba13debc2beb282fd9362cb74c5787c6b6aade31d58fbcd';
-  if (!previous && !script?.equals(Buffer.from(nativeHook))) {
+  if (!hook.isFile() || hook.size !== Buffer.byteLength(nativeHook) || !readFileSync(path).equals(Buffer.from(nativeHook))) {
     return conflict('Found a custom or modified pre-commit hook');
   }
   if (process.platform !== 'win32' && !(hook.mode & 0o111)) {
     return conflict('The RuleKite pre-commit hook is not executable');
-  }
-  if (previous) {
-    return { state: 'ready', message: 'Existing RuleKite hook preserved. Avoid git add -N for package.json with this hook' };
   }
   return { state: 'ready', message: 'RuleKite pre-commit hook is installed' };
 }

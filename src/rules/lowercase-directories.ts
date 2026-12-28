@@ -2,25 +2,34 @@ import { posix } from 'node:path';
 import { createFilter } from '../config.js';
 import { readBlobs, type Entry, type StagedEntry } from '../git.js';
 
-function isNextSegment(name: string): boolean {
-  return name.startsWith('_') || /^\([^()]+\)$/.test(name) ||
-    /^\[[^\[\]]+\]$/.test(name) || /^\[\[\.\.\.[^\[\]]+\]\]$/.test(name);
+function isDynamicSegment(name: string): boolean {
+  return /^\[(?:\.\.\.)?[^.\[\]][^\[\]]*\]$/.test(name) || /^\[\[\.\.\.[^\[\]]+\]\]$/.test(name);
 }
 
-// A nested app/ can belong to either <project>/app/ or <project>/src/app/.
-function projectCandidates(path: string): string[] {
+function isAppSegment(name: string): boolean {
+  if (name.startsWith('_') || name.startsWith('@') || /^\([^()]+\)$/.test(name)) return true;
+  // An interception marker does not exempt a static target such as (.)UserProfile.
+  const marker = /^(?:\(\.\.\)\(\.\.\)|\(\.{1,3}\))/.exec(name);
+  return !!marker && isDynamicSegment(name.slice(marker[0].length));
+}
+
+function projectCandidates(path: string, name: string): string[] {
+  const dynamic = isDynamicSegment(name);
+  if (!dynamic && !isAppSegment(name)) return [];
+
   const roots: string[] = [];
-  for (const match of path.matchAll(/\/app(?=\/)/g)) {
-    const parent = path.slice(0, match.index);
+  for (const match of path.matchAll(/(?:^|\/)(app|pages)(?=\/)/g)) {
+    if (match[1] === 'pages' && !dynamic) continue;
+    const parent = path.slice(0, match.index) || '.';
     roots.push(parent);
-    if (parent.endsWith('/src')) roots.push(parent.slice(0, -4));
+    if (posix.basename(parent) === 'src') roots.push(posix.dirname(parent));
   }
   return roots;
 }
 
-function declaresNext(source: Buffer): boolean {
+function declaresNext(source: string): boolean {
   try {
-    const pkg = JSON.parse(source.toString('utf8').replace(/^\uFEFF/, ''));
+    const pkg = JSON.parse(source.replace(/^\uFEFF/, ''));
     return ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']
       .some(key => typeof pkg?.[key]?.next === 'string');
   } catch {
@@ -29,20 +38,28 @@ function declaresNext(source: Buffer): boolean {
   }
 }
 
-function nextProjects(candidates: ReadonlySet<string>, files: readonly Entry[]) {
+function nextProjects(
+  candidates: ReadonlySet<string>,
+  readIndex: () => readonly Entry[],
+  manifest?: string,
+) {
   const projects = new Set<string>();
+  // The engine has already read the root manifest from the index.
+  if (candidates.has('.') && manifest && declaresNext(manifest)) projects.add('.');
+  if (projects.size === candidates.size) return projects;
+
   const manifests: Entry[] = [];
-  for (const entry of files) {
-    if (!/\/(?:package\.json|next\.config\.(?:js|mjs|ts|mts))$/.test(entry.path)) continue;
+  for (const entry of readIndex()) {
+    if (!/(?:^|\/)(?:package\.json|next\.config\.(?:js|mjs|ts|mts))$/.test(entry.path)) continue;
     const root = posix.dirname(entry.path);
-    if (!candidates.has(root)) continue;
+    if (!candidates.has(root) || entry.path === 'package.json') continue;
     if (entry.path.endsWith('/package.json')) manifests.push(entry);
     else projects.add(root);
   }
   // Read only candidate manifests that have no indexed Next.js config.
   const pending = manifests.filter(entry => !projects.has(posix.dirname(entry.path)));
   for (const { path, source } of readBlobs(pending)) {
-    if (declaresNext(source)) projects.add(posix.dirname(path));
+    if (declaresNext(source.toString('utf8'))) projects.add(posix.dirname(path));
   }
   return projects;
 }
@@ -52,6 +69,7 @@ export function lowercaseDirectories(
   exclude: string[],
   readHead: () => ReadonlySet<string>,
   readIndex: () => readonly Entry[],
+  manifest?: string,
 ) {
   const included = createFilter(exclude, path => path.includes('/'));
   const directories = new Set<string>();
@@ -75,18 +93,16 @@ export function lowercaseDirectories(
     const uppercase = name !== name.toLowerCase();
     const space = name.includes(' ');
     if (!uppercase && !space) continue;
-    const special = isNextSegment(name);
-    if (special && (path.startsWith('app/') || path.startsWith('src/app/'))) continue;
     existing ??= readHead();
     if (existing.has(path)) continue;
 
-    const roots = special ? projectCandidates(path) : [];
+    const roots = space ? [] : projectCandidates(path, name);
     for (const root of roots) candidates.add(root);
     const message = uppercase && space ? 'contains uppercase letters and spaces'
       : uppercase ? 'contains uppercase letters' : 'contains spaces';
     pending.push({ path, message, roots });
   }
-  const projects = candidates.size ? nextProjects(candidates, readIndex()) : new Set<string>();
+  const projects = nextProjects(candidates, readIndex, manifest);
   const findings = pending.filter(item => !item.roots.some(root => projects.has(root)))
     .map(({ path, message }) => ({ path, message }));
   return {

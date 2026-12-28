@@ -188,9 +188,18 @@ RuleKite checks each parent directory that appears in a staged regular file's pa
 
 Files of any type can introduce a directory. Built-in path exclusions, `files.exclude` and `rules.lowercase-directories.exclude` apply. A file's `@generated` header cannot exempt its directory. There are no rule-specific options.
 
-Under `app/` and `src/app/` at the repository root or in a recognized nested Next.js project, the rule exempts Next.js route groups, dynamic segments, catch-all segments, optional catch-all segments and private folders. Examples include `(auth)`, `[listId]`, `[...path]`, `[[...rest]]` and `_components`. The exemption applies only to that segment. A new `src/app/(auth)/UserProfile/` still fails on `UserProfile`.
+### Next.js directories
 
-For a nested project, the Git index must contain a `next.config.js`, `next.config.mjs`, `next.config.ts` or `next.config.mts` file at its root, or a `package.json` there declaring `next` as a dependency (including dev, peer or optional dependencies). RuleKite never executes the config. For example, `packages/web/next.config.ts` allows `packages/web/src/app/blog/[[...mdxPath]]/`. It does not exempt a sibling package or an unrelated directory named `app`. The two repository-level app roots need no marker.
+RuleKite uses the same detection for the repository root and nested projects. The project's own root must have a `next.config.js`, `next.config.mjs`, `next.config.ts` or `next.config.mts` file in the Git index, or an indexed `package.json` declaring `next` as a dependency (including dev, peer or optional dependencies). RuleKite never runs the config. An `app/` or `pages/` directory alone does not qualify.
+
+| Router | Directory names that may contain uppercase letters |
+| --- | --- |
+| App Router (`app/`, `src/app/`) | Dynamic segments such as `[userId]`, `[...filePath]` and `[[...mdxPath]]`, route groups such as `(Account)`, private folders such as `_Internal` and parallel slots such as `@userPanel` |
+| Pages Router (`pages/`, `src/pages/`) | Only the three dynamic segment forms above |
+
+In the App Router, RuleKite checks the target after `(.)`, `(..)`, `(..)(..)` or `(...)`. Both `(.)[userId]` and `(.)user-profile` pass. The static target in `(.)UserProfile` still fails.
+
+Each exception applies to one directory name. Spaces always fail, even in `[user Id]`. With `packages/web/next.config.ts` staged, `packages/web/src/app/@photoModal/(.)[photoId]/BadFolder/` reports only `BadFolder`. The marker does not apply to sibling projects.
 
 ## Configuration
 

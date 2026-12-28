@@ -2,10 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { readConfig } from '../src/config.js';
 import { lowercaseDirectories } from '../src/rules/lowercase-directories.js';
 
-function check(paths: string[], existing: string[] = [], exclude: string[] = []) {
+function check(paths: string[], existing: string[] = [], exclude: string[] = [], markers: string[] = []) {
   const readHead = vi.fn(() => new Set(existing));
   const staged = paths.map(path => ({ path, added: true }));
-  const readIndex = vi.fn(() => []);
+  const readIndex = vi.fn(() => markers.map(path => ({ path, oid: 'unused' })));
   const result = lowercaseDirectories(staged, exclude, readHead, readIndex);
   return { ...result, readHead, readIndex };
 }
@@ -54,24 +54,50 @@ describe('lowercase-directories', () => {
     expect(readHead).not.toHaveBeenCalled();
   });
 
-  it('requires a project marker outside repository app roots', () => {
+  it('only exempts complete segments in a marked app root', () => {
     const { findings } = check([
       'app/(Account)/[itemId]/[...slugPath]/[[...moreItems]]/_Private/Bad/page.tsx',
       'src/app/(Account)/[itemId]/_Private/page.tsx', 'app/[name]Suffix/page.tsx',
       'src/application/(Account)/page.tsx', 'site/src/app/[itemId]/page.tsx',
-    ]);
+    ], [], [], ['next.config.js']);
     expect(findings.map(finding => finding.path)).toEqual([
       'app/(Account)/[itemId]/[...slugPath]/[[...moreItems]]/_Private/Bad',
       'app/[name]Suffix', 'src/application/(Account)', 'site/src/app/[itemId]',
     ]);
   });
 
-  it('avoids index lookups for ordinary, existing, excluded and repository-root directories', () => {
+  it('avoids index lookups for ordinary, existing, excluded and spaced directories', () => {
     const { findings, readIndex } = check([
       'web/app/Bad/page.tsx', 'site/app/[existingId]/page.tsx', 'demo/app/[ignoredId]/page.tsx',
-      'app/[postId]/page.tsx', 'src/app/[[...mdxPath]]/page.tsx', 'components/[userId]/index.ts',
-    ], ['site/app/[existingId]'], ['demo/**']);
-    expect(findings.map(item => item.path)).toEqual(['web/app/Bad', 'components/[userId]']);
+      'app/[post id]/page.tsx', 'src/app/[[...mdxPath]]/page.tsx', 'components/[userId]/index.ts',
+    ], ['site/app/[existingId]', 'src/app/[[...mdxPath]]'], ['demo/**']);
+    expect(findings.map(item => item.path)).toEqual(['web/app/Bad', 'app/[post id]', 'components/[userId]']);
+    expect(readIndex).not.toHaveBeenCalled();
+  });
+
+  it.each(['app', 'src/app', 'pages', 'src/pages'])('recognizes dynamic directories in %s', router => {
+    const names = ['[userId]', '[...filePath]', '[[...mdxPath]]'];
+    const paths = names.map(name => router + '/' + name + '/index.tsx');
+    expect(check(paths, [], [], ['next.config.mjs']).findings).toEqual([]);
+    expect(check(paths).findings.map(item => item.path)).toEqual(names.map(name => router + '/' + name));
+  });
+
+  it.each(['(.)', '(..)', '(..)(..)', '(...)'])('checks the target after %s', prefix => {
+    const base = 'app/@mySlot/' + prefix;
+    const bad = ['UserProfile', '[userId]Suffix', '[user Id]', '[[userId]]'];
+    const paths = ['[userId]', '[...filePath]', '[[...postIds]]', 'photo', ...bad]
+      .map(name => base + name + '/page.tsx');
+    const { findings } = check(paths, [], [], ['next.config.ts']);
+    expect(findings.map(item => item.path)).toEqual(bad.map(name => base + name));
+  });
+
+  it('reuses the staged root manifest for an app route without scanning the index', () => {
+    const readIndex = vi.fn(() => []);
+    const { findings } = lowercaseDirectories(
+      [{ path: 'app/@userMenu/(.)[postId]/page.tsx', added: true }],
+      [], () => new Set(), readIndex, '{"dependencies":{"next":"16"}}',
+    );
+    expect(findings).toEqual([]);
     expect(readIndex).not.toHaveBeenCalled();
   });
 

@@ -70,7 +70,8 @@ describe('lowercase-directories staged checks', () => {
     expect(check().status).toBe(0);
   });
 
-  it('keeps the two repository app roots and rejects unmarked nested apps', () => {
+  it('recognizes both marked repository app roots and rejects unmarked nested apps', () => {
+    stage('next.config.ts');
     stage('src/app/(Auth)/[listId]/_Private/[[...restPath]]/page.tsx');
     stage('app/[...filePath]/page.tsx');
     expect(check().status).toBe(0);
@@ -84,6 +85,66 @@ describe('lowercase-directories staged checks', () => {
     expect(result.output).toContain('"packages/web/app/[listId]":');
     expect(result.output).toContain('"src/components/_Private":');
     expect(result.output).not.toContain('"src/app/(Auth)/[listId]":');
+  });
+
+  it('does not treat an app or pages directory alone as a Next.js project', () => {
+    stage('package.json', '{"dependencies":{"react":"19","next-themes":"latest"}}');
+    stage('app/[userId]/page.tsx');
+    stage('src/app/@userMenu/page.tsx');
+    stage('pages/[blogId]/index.tsx');
+    writeFileSync(path('next.config.js'), '');
+    const result = check();
+    expect(result.status).toBe(1);
+    for (const folder of ['app/[userId]', 'src/app/@userMenu', 'pages/[blogId]']) {
+      expect(result.output).toContain(JSON.stringify(folder) + ':');
+    }
+  });
+
+  it('uses the staged root dependency for both routers, even with a different working manifest', () => {
+    const manifest = '{"devDependencies":{"next":"^16"}}';
+    stage('package.json', manifest);
+    writeFileSync(path('package.json'), '{}');
+    stage('src/app/@userPanel/(.)[userId]/page.tsx');
+    stage('pages/posts/[...postSlug]/index.tsx');
+    expect(check().status).toBe(0);
+
+    stage('package.json', '{}');
+    writeFileSync(path('package.json'), manifest);
+    const result = check();
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('"src/app/@userPanel":');
+    expect(result.output).toContain('"src/app/@userPanel/(.)[userId]":');
+    expect(result.output).toContain('"pages/posts/[...postSlug]":');
+  });
+
+  it('rejects uppercase static targets and spaces in a nested App Router tree', () => {
+    stage('packages/web/next.config.mjs');
+    const app = 'packages/web/src/app';
+    stage(app + '/@photoModal/(..)(..)[photoId]/page.tsx');
+    stage(app + '/@photoModal/(.)photo/[photoId]/page.tsx');
+    expect(check().status).toBe(0);
+
+    const bad = ['@photoModal/(.)PhotoGallery', '@photoModal/(..)(..)[photoId]/BadFolder',
+      '[user Id]', '(User Center)', '_private files', '@user menu', '(.)[photo Id]'];
+    for (const name of bad) stage(app + '/' + name + '/page.tsx');
+    const result = check();
+    expect(result.status).toBe(1);
+    for (const name of bad) expect(result.output).toContain(JSON.stringify(app + '/' + name) + ':');
+    expect(result.output.match(/contains /g)).toHaveLength(bad.length);
+  });
+
+  it('exempts only dynamic directories in a nested Pages Router project', () => {
+    stage('site/package.json', '{"dependencies":{"next":"16"}}');
+    stage('site/src/pages/[orgId]/[memberId]/index.tsx');
+    stage('site/src/pages/docs/[[...mdxPath]]/index.tsx');
+    expect(check().status).toBe(0);
+
+    const bad = ['(Account)', '@userPanel', '_Private', '(.)[postId]', '[orgId]/UserCard'];
+    for (const name of bad) stage('site/src/pages/' + name + '/index.tsx');
+    const result = check();
+    expect(result.status).toBe(1);
+    for (const name of bad) expect(result.output).toContain(JSON.stringify('site/src/pages/' + name) + ':');
+    expect(result.output.match(/contains /g)).toHaveLength(bad.length);
   });
 
   it('recognizes the nested Lensmor app without exempting its ordinary directories', () => {

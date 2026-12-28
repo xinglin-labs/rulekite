@@ -28,10 +28,14 @@ export function isTypeScript(path: string) {
   return /\.(?:[cm]?ts|tsx)$/i.test(path);
 }
 
+export function isDeclarationFile(path: string) {
+  return /\.d\.[cm]?ts$/i.test(path);
+}
+
 export function parseScript(path: string, source: string) {
   const { parse } = require('@babel/parser') as typeof import('@babel/parser');
   const plugins: ParserPlugin[] = ['decorators-legacy', 'decoratorAutoAccessors', 'deprecatedImportAssert'];
-  if (isTypeScript(path)) plugins.push(['typescript', { dts: /\.d\.[cm]?ts$/i.test(path) }]);
+  if (isTypeScript(path)) plugins.push(['typescript', { dts: isDeclarationFile(path) }]);
   if (!/\.[cm]?ts$/i.test(path)) plugins.push('jsx');
   const { program } = parse(source, {
     sourceType: 'unambiguous',

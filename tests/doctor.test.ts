@@ -69,6 +69,16 @@ describe('doctor', () => {
     expect(run(['doctor', '--fix']).status).toBe(0);
   });
 
+  it('diagnoses invalid globs consistently before installing a hook or checking files', () => {
+    write('rulekite.jsonc', '{"rules":{"max-file-lines":{"exclude":["ok/", "src/{ui,lib/**"]}}}');
+    git('add', 'rulekite.jsonc');
+    const output = expect.stringContaining('rules.max-file-lines.exclude[1]');
+    expect(run(['doctor', '--fix'])).toMatchObject({ status: 1, output });
+    expect(run(['init', '--dry-run'])).toMatchObject({ status: 2, output });
+    expect(run(['check', '--staged'])).toMatchObject({ status: 2, output });
+    expect(existsSync(path(hook))).toBe(false);
+  });
+
   it('refuses legacy root configuration without migrating it', () => {
     const pkg = { ...local, rulekite: { exclude: ['generated/'] } };
     manifest(pkg);

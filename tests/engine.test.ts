@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { runRules, type FileRule } from '../src/rules/engine.js';
+import { readConfig } from '../src/config.js';
+import { enabledFileRules, runRules, type FileRule } from '../src/rules/engine.js';
 import { report } from '../src/reporter.js';
 
 describe('staged file rules', () => {
@@ -10,7 +11,7 @@ describe('staged file rules', () => {
       { path: 'one.ts', source },
       { path: 'two\nlines.scss', source },
       { path: 'generated.js', source: Buffer.concat([Buffer.from('// @generated\n'), source]) },
-    ]);
+    ], enabledFileRules(readConfig(), () => []));
     expect(result.checked).toBe(2);
     expect(result.violations.map(group => group.name)).toEqual(['max-file-lines']);
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -26,6 +27,14 @@ describe('staged file rules', () => {
     } finally {
       log.mockRestore();
     }
+  });
+
+  it('uses the supplied paths for both reference rules without a checkout', () => {
+    const paths = vi.fn(() => ['src/Button.tsx', 'public/Logo.svg']);
+    const source = Buffer.from("import './button'; const icon = '/logo.svg';");
+    const result = runRules([{ path: 'src/app.ts', source }], enabledFileRules(readConfig(), paths));
+    expect(result.violations.map(group => group.name)).toEqual(['asset-path-case', 'import-path-case']);
+    expect(paths).toHaveBeenCalledTimes(1);
   });
 
   it('shares a single pass over files and groups findings by rule in registration order', () => {

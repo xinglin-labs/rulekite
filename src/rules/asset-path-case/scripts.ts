@@ -1,7 +1,7 @@
 import type { Reference } from '../path-case/references.js';
-import { isLiteral, isNode, reference, type Program } from '../path-case/scripts.js';
+import { isDeclarationFile, isLiteral, isNode, reference, type Program } from '../path-case/scripts.js';
 
-export function scriptReferences(program: Program): Reference[] {
+export function scriptReferences(program: Program, path: string): Reference[] {
   const references: Reference[] = [];
   // Only accept a literal as the complete value of a supported expression.
   // Syntax wrappers preserve that context. Call arguments and object keys do not.
@@ -27,6 +27,12 @@ export function scriptReferences(program: Program): Reference[] {
       case 'ImportExpression':
       case 'TaggedTemplateExpression':
         return;
+      case 'TSModuleDeclaration':
+        // Babel omits the kind on nested segments of a dotted namespace.
+        if (isDeclarationFile(path) || node.declare || (node.kind && node.kind !== 'namespace')) return;
+        return visit(node.body);
+      case 'TSModuleBlock':
+        return visit(node.body);
       case 'TSAsExpression':
       case 'TSSatisfiesExpression':
       case 'TSTypeAssertion':
@@ -47,6 +53,10 @@ export function scriptReferences(program: Program): Reference[] {
         return visit(node.body, true);
       case 'ReturnStatement':
         return visit(node.argument, true);
+      case 'LogicalExpression':
+        if (node.operator !== '||' && node.operator !== '??') break;
+        visit(node.left, candidate);
+        return visit(node.right, candidate);
       case 'ConditionalExpression':
         visit(node.consequent, candidate);
         return visit(node.alternate, candidate);

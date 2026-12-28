@@ -19,7 +19,7 @@ export function assetPathCase(
       const { path, source } = file;
       const refs = readReferences('asset-path-case', path, () => /\.s?css$/i.test(path)
         ? styleReferences(path, decode(source))
-        : scriptReferences(context.script(file)));
+        : scriptReferences(context.script(file), path));
       const findings: string[] = [];
       for (const ref of refs) {
         const message = lookup(path, ref);

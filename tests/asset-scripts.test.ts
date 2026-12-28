@@ -3,7 +3,7 @@ import { scriptReferences as extract } from '../src/rules/asset-path-case/script
 import { parseScript } from '../src/rules/path-case/scripts.js';
 
 function scriptReferences(path: string, source: string) {
-  return extract(parseScript(path, source));
+  return extract(parseScript(path, source), path);
 }
 
 describe('static script asset references', () => {
@@ -36,6 +36,32 @@ describe('static script asset references', () => {
       '/icons/one.svg', '/icons/two.svg', '/three.png?rev=1#p', '/four.PNG', '/five.jpg',
       '/six.png', '/seven.png', '/eight.png', '/nine.png', '/ten.gif',
     ]);
+  });
+
+  it('finds complete fallback URLs in JSX and declarations without treating fragments as assets', () => {
+    const source = [
+      "const image = <img src={avatar || '/avatar.svg'} />;",
+      "const logo = value ?? '/logo.svg';",
+      "const cover = (first ?? '/first.png') || (dark ? '/dark.png' : '/light.png');",
+      "const dynamic = (avatar || '/prefix.svg') + suffix;",
+      "const tail = value ?? prefix + '/end.svg';",
+      "const other = format(value ?? '/argument.svg');",
+    ].join('\n');
+    expect(scriptReferences('profile.tsx', source).map(item => item.value)).toEqual([
+      '/avatar.svg', '/logo.svg', '/first.png', '/dark.png', '/light.png',
+    ]);
+  });
+
+  it('checks runtime constants in TypeScript namespaces and skips ambient declarations and types', () => {
+    const source = [
+      'namespace Branding {',
+      "  export type Logo = '/type.svg';",
+      "  export const logo = '/logo.svg';",
+      '}',
+      "namespace Branding.Dark { export const logo = image ?? '/dark.svg'; }",
+      "declare namespace Ambient { const logo = '/ambient.svg'; }",
+    ].join('\n');
+    expect(scriptReferences('branding.ts', source).map(item => item.value)).toEqual(['/logo.svg', '/dark.svg']);
   });
 
   it('distinguishes static import specifiers from browser URLs', () => {

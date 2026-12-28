@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { createFilter } from '../../config.js';
 import type { FileRule } from '../engine.js';
-import { checkCase, resolvePath, type Candidate } from '../path-case/paths.js';
+import { checkCase, resolvePath, type Candidate, type PathIndex } from '../path-case/paths.js';
 import { readReferences, type PathContext } from '../path-case/references.js';
 import { isTypeScript } from '../path-case/scripts.js';
 import { moduleReferences } from './references.js';
@@ -14,8 +14,9 @@ const substitutions = new Map([
   ['.cjs', ['.cts', '.d.cts']],
 ]);
 
-function* targets(target: string, typescript: boolean): Generator<Candidate> {
-  const extension = posix.extname(target).toLowerCase();
+function* targets(target: string, typescript: boolean, index: PathIndex): Generator<Candidate> {
+  const directoryOnly = target.endsWith('/');
+  const extension = directoryOnly ? '' : posix.extname(target).toLowerCase();
   if (extensions.includes(extension)) {
     yield { path: target };
     if (typescript) {
@@ -27,9 +28,13 @@ function* targets(target: string, typescript: boolean): Generator<Candidate> {
     return;
   }
 
+  // An existing non-script file (e.g. logo.svg) takes precedence over its declaration file.
+  if (extension && index(target)) return;
+
   // A module name can contain dots (e.g. workspace.types). Only remove inferred suffixes.
   for (const suffix of typescript ? typescriptTargets : extensions) {
-    for (const ending of [suffix, '/index' + suffix]) {
+    const endings = directoryOnly ? ['index' + suffix] : [suffix, '/index' + suffix];
+    for (const ending of endings) {
       yield { path: target + ending, spelling: actual => actual.slice(0, -ending.length) };
     }
   }
@@ -51,7 +56,7 @@ export function importPathCase(
       for (const ref of refs) {
         const resolved = resolvePath(file.path, ref, { aliases });
         if (!resolved) continue;
-        const message = checkCase(context.index, ref, resolved, targets(resolved.target, typescript));
+        const message = checkCase(context.index, ref, resolved, targets(resolved.target, typescript, context.index));
         if (message) findings.push(message);
       }
       return findings;

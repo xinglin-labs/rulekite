@@ -1,5 +1,5 @@
 import { assertNoLegacyConfig, isGenerated, readConfig, type Level } from '../config.js';
-import { headDirectories, indexedPaths, readBlobs, stagedFiles, stagedSettings } from '../git.js';
+import { headDirectories, indexedPaths, readBlobs, stagedChanges, stagedSettings } from '../git.js';
 import { report } from '../reporter.js';
 import { assetPathCase } from './asset-path-case/index.js';
 import { importPathCase } from './import-path-case/index.js';
@@ -35,26 +35,32 @@ export interface CheckResult {
   violations: (RuleInfo & { findings: Finding[] })[];
 }
 
-function enabledFileRules(config: ReturnType<typeof readConfig>): FileRule[] {
+type Config = ReturnType<typeof readConfig>;
+
+function exclusionsFor(config: Config, rule: { exclude: string[] }) {
+  return [...config.files.exclude, ...rule.exclude];
+}
+
+export function enabledFileRules(config: Config, readPaths: () => Iterable<string>): FileRule[] {
   const active: FileRule[] = [];
-  const context = createPathContext(indexedPaths);
+  const context = createPathContext(readPaths);
   const imports = config.rules['import-path-case'];
   const lines = config.rules['max-file-lines'];
   const assets = config.rules['asset-path-case'];
   if (lines.level !== 'off') {
-    active.push(maxFileLines(lines.options.max, lines.level, [...config.files.exclude, ...lines.exclude]));
+    active.push(maxFileLines(lines.options.max, lines.level, exclusionsFor(config, lines)));
   }
   if (assets.level !== 'off') {
-    active.push(assetPathCase(assets.options, assets.level, [...config.files.exclude, ...assets.exclude], context));
+    active.push(assetPathCase(assets.options, assets.level, exclusionsFor(config, assets), context));
   }
   if (imports.level !== 'off') {
-    active.push(importPathCase(imports.options.aliases, imports.level, [...config.files.exclude, ...imports.exclude], context));
+    active.push(importPathCase(imports.options.aliases, imports.level, exclusionsFor(config, imports), context));
   }
   return active;
 }
 
 export function runRules(
-  files: Iterable<SourceFile>, active: readonly FileRule[] = enabledFileRules(readConfig()),
+  files: Iterable<SourceFile>, active: readonly FileRule[],
 ): CheckResult {
   const groups = active.map(rule => ({
     rule,
@@ -81,20 +87,20 @@ export function runRules(
 }
 
 export function checkStaged(): number {
-  const { manifest, config } = stagedSettings();
+  const { entries: staged, omitted } = stagedChanges();
+  const { manifest, config } = stagedSettings(omitted);
   if (manifest !== undefined) assertNoLegacyConfig(manifest);
   const settings = readConfig(config);
-  const rules = enabledFileRules(settings);
+  const rules = enabledFileRules(settings, () => indexedPaths(omitted));
   const directories = settings.rules['lowercase-directories'];
   if (!rules.length && directories.level === 'off') return report({ checked: 0, violations: [] });
 
-  const staged = stagedFiles();
   // Directory checks use the staged paths, including files no content rule reads.
   const entries = staged.filter(entry => rules.some(rule => rule.matches(entry.path)));
   const result = runRules(readBlobs(entries), rules);
   if (directories.level !== 'off') {
     const { directoryPaths, ...group } = lowercaseDirectories(
-      staged, [...settings.files.exclude, ...directories.exclude], headDirectories,
+      staged, exclusionsFor(settings, directories), headDirectories,
     );
     result.directoryPaths = directoryPaths;
     if (group.findings.length) result.violations.push({ ...group, level: directories.level });

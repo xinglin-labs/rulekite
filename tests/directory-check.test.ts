@@ -1,49 +1,13 @@
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { useStagedRepo } from './staged-repo.js';
 
-const bin = fileURLToPath(new URL('../dist/cli.mjs', import.meta.url));
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
-env.GIT_CONFIG_NOSYSTEM = '1';
-let cwd: string;
-
-function git(...args: string[]) {
-  return execFileSync('git', args, { cwd, env, encoding: 'utf8' });
-}
-
-// Write only to the index so case-only renames work on every file system.
-function stage(path: string, contents = '') {
-  const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd, env, input: contents, encoding: 'utf8' });
-  git('update-index', '--add', '--cacheinfo', '100644,' + oid.trim() + ',' + path);
-}
+const { git, stage, check, path } = useStagedRepo();
 
 function move(from: string, to: string) {
   git('update-index', '--force-remove', from);
   stage(to);
 }
-
-function check() {
-  const result = spawnSync(process.execPath, [bin, 'check', '--staged'], {
-    cwd: join(cwd, 'src'), env, encoding: 'utf8',
-  });
-  if (result.error) throw result.error;
-  return { status: result.status, output: result.stdout + result.stderr };
-}
-
-beforeEach(() => {
-  cwd = mkdtempSync(join(tmpdir(), 'rulekite directories '));
-  env.GIT_CONFIG_GLOBAL = join(cwd, 'empty.gitconfig');
-  git('init', '-q');
-  git('config', 'user.name', 'Test Author');
-  git('config', 'user.email', 'test@example.invalid');
-  git('config', 'core.ignorecase', 'false');
-  mkdirSync(join(cwd, 'src'));
-});
-
-afterEach(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
 
 describe('lowercase-directories staged checks', () => {
   it('checks each new directory once on the first commit, regardless of file type', () => {
@@ -68,8 +32,8 @@ describe('lowercase-directories staged checks', () => {
     stage('public/api-v2/2026/My Logo.svg');
     stage('src/__tests__/user--card/Card.test.ts');
     stage('Root Notes.md');
-    mkdirSync(join(cwd, 'Untracked Folder'));
-    writeFileSync(join(cwd, 'Untracked Folder/README'), '');
+    mkdirSync(path('Untracked Folder'));
+    writeFileSync(path('Untracked Folder/README'), '');
     expect(check().status).toBe(0);
   });
 
@@ -137,7 +101,7 @@ describe('lowercase-directories staged checks', () => {
     stage('src/app/(auth)/Excluded/index.tsx');
     stage('src/New/README.md');
     configure('warn');
-    writeFileSync(join(cwd, 'rulekite.jsonc'), '{}');
+    writeFileSync(path('rulekite.jsonc'), '{}');
     const result = check();
     expect(result.status).toBe(0);
     expect(result.output).toContain('RuleKite [warn] lowercase-directories');

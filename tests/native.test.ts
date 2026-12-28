@@ -153,6 +153,16 @@ describe('native Git dispatch', () => {
     expect(commit()).toEqual({ status: 1, output: expect.stringContaining('local') });
   });
 
+  it('dispatches from the working manifest for intent-to-add but rejects a staged empty manifest', () => {
+    installHook();
+    git('add', '-N', 'package.json');
+    expect(commit()).toEqual({ status: 1, output: expect.stringContaining('local') });
+    writeFileSync('package.json', '');
+    git('add', 'package.json');
+    writeFileSync('package.json', adopted);
+    expect(commit()).toEqual({ status: 1, output: expect.stringContaining('cannot read') });
+  });
+
   it('uses the index when the working manifest no longer declares RuleKite', () => {
     installHook();
     git('add', 'package.json');

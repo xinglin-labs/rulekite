@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { readConfig } from '../src/config.js';
 
 const bin = fileURLToPath(new URL('../dist/cli.mjs', import.meta.url));
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
@@ -35,6 +36,16 @@ afterEach(() => {
   rmSync(cwd, { recursive: true, force: true });
 });
 
+it('lists the same rules in the default configuration, schema and CLI help', () => {
+  const schema = JSON.parse(readFileSync(new URL('../schema.json', import.meta.url), 'utf8'));
+  const names = Object.keys(readConfig().rules).sort();
+  const help = run(['--help']);
+  expect(help.status).toBe(0);
+  const listed = Array.from(help.output.matchAll(/^([a-z][a-z0-9-]+) /gm), match => match[1]);
+  expect(listed.sort()).toEqual(names);
+  expect(Object.keys(schema.properties.rules.properties).sort()).toEqual(names);
+});
+
 it('prints help and reports invalid usage and Git errors', () => {
   const help = run(['--help']);
   expect(help).toMatchObject({ status: 0, output: expect.stringContaining('--staged') });
@@ -51,6 +62,48 @@ describe('check --staged', () => {
     git('init', '-q');
     git('config', 'user.name', 'Test Author');
     git('config', 'user.email', 'test@example.invalid');
+  });
+
+  it('omits intent-to-add settings but still validates a genuinely staged empty config', () => {
+    write('package.json', '{}');
+    write('rulekite.jsonc', '{}');
+    git('add', '-N', 'package.json', 'rulekite.jsonc');
+    write('src/app.ts', 1);
+    git('add', 'src/app.ts');
+    expect(run(undefined, join(cwd, 'src'))).toMatchObject({ status: 0, output: expect.stringContaining('1 staged') });
+    write('rulekite.jsonc', '');
+    git('add', 'rulekite.jsonc');
+    expect(run()).toMatchObject({ status: 2, output: expect.stringContaining('Invalid rulekite.jsonc') });
+  });
+
+  it('keeps empty targets but ignores placeholders, even after removing a tracked path', () => {
+    write('public/Logo.svg', '');
+    write('Button.tsx', '');
+    git('add', '.');
+    git('commit', '-qm', 'Track empty targets');
+    write('src/page.ts', "import '../button'; const icon = '/logo.svg';");
+    git('add', 'src/page.ts');
+    write('button.ts', '');
+    git('add', '-N', 'button.ts');
+    git('rm', '--cached', 'public/Logo.svg');
+    git('add', '-N', 'public/Logo.svg');
+    const result = run(undefined, join(cwd, 'src'));
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('Button.tsx');
+    expect(result.output).not.toContain('asset-path-case');
+    git('rm', '--cached', 'Button.tsx');
+    expect(run().status).toBe(0);
+  });
+
+  it('still ignores deletions of paths that cannot be decoded as UTF-8', () => {
+    const name = Buffer.from([0x61, 0xff, 0]);
+    const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd, env, input: '', encoding: 'utf8' }).trim();
+    const input = Buffer.concat([Buffer.from('100644 ' + oid + '\t'), name]);
+    execFileSync('git', ['update-index', '-z', '--index-info'], { cwd, env, input });
+    const tree = git('write-tree').trim();
+    git('update-ref', 'HEAD', git('commit-tree', tree, '-m', 'Add a legacy path').trim());
+    git('read-tree', '--empty');
+    expect(run()).toMatchObject({ status: 0, output: expect.stringContaining('0 staged') });
   });
 
   it('passes an empty index and applies the limit per file', () => {

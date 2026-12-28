@@ -3,7 +3,7 @@
 [![CI](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/xinglin-labs/rulekite/blob/main/LICENSE)
 
-RuleKite checks staged file length, directory names and capitalization in local asset and module references. By default, it blocks commits when a source file exceeds **500 physical lines**, a new or renamed directory contains uppercase letters or spaces, or a reference differs in case from its path in Git. It checks the exact content Git will commit, even when you stage only part of a file.
+RuleKite checks staged file length, directory names and capitalization in local asset and module references. By default, it blocks commits when a source file exceeds **500 physical lines**, a new or renamed directory contains uppercase letters or spaces, or a reference differs in case from its path in Git. It checks the exact content Git will commit, even when you stage only part of a file. Intent-to-add placeholders (`git add -N`) are excluded from staged settings and lookup targets.
 
 ```text
 RuleKite [error] max-file-lines: exceeded the 500-line limit.
@@ -21,7 +21,7 @@ Use Node.js 22.18+ and a standard `node_modules` layout. Run this once at the Gi
 pnpm dlx rulekite init
 ```
 
-Review the diff and type **y** to apply it. Press Enter to cancel, or use `pnpm dlx rulekite init --dry-run` to preview the plan. RuleKite adds one development dependency, `rulekite`, and creates a minimal `rulekite.jsonc`. Commit the reviewed configuration and lockfile.
+Review the diff and type **y** to apply it. Press Enter to cancel, or use `pnpm dlx rulekite init --dry-run` to preview the plan. RuleKite adds one development dependency, `rulekite`, and creates a minimal `rulekite.jsonc`. Commit the reviewed configuration and lockfile. If Git ignores the new configuration, `init` warns you. Review the ignore rule or explicitly stage the file with `git add -f rulekite.jsonc`. Fresh clones need the configuration for automatic hook installation.
 
 In a fresh clone, install dependencies as usual. For a pnpm project, run
 
@@ -51,6 +51,8 @@ Husky and Lefthook keep their own installers. If you manage hooks yourself, run 
 | `pnpm exec rulekite doctor --fix` | Restore a missing native hook and verify it. Install development dependencies first. |
 
 A repeat install can skip lifecycle scripts. If the hook is missing, run `doctor --fix`. It preserves existing hooks and project files. For a missing Husky or Lefthook dispatcher, run the project's hook installer, then check again with `doctor`.
+
+RuleKite preserves the native hook installed by 0.4.0. That hook cannot dispatch checks when `package.json` is marked with `git add -N`. With that hook, leave the manifest untracked or stage the intended contents.
 
 Git worktrees can share a native hook. It runs the CLI from the checkout where you commit and skips projects that do not declare RuleKite. Make sure your Git client can find Node.js on its PATH.
 
@@ -111,7 +113,7 @@ Commit blocked.
 
 URL lookups ignore queries and fragments and decode percent escapes once per segment. Suggestions preserve URL encoding, queries and fragments. An exact match wins. If there are several case-insensitive matches and no exact match, the report lists every candidate. Missing files are skipped.
 
-`asset-path-case` checks complete literal values where they are declared, including fixture data. It skips comments, external URLs, dynamic imports, interpolated or concatenated paths, ambiguous relative JSX URLs and unsafe URL escapes. It does not evaluate project code, load build settings, inspect Tailwind classes or search untouched source files when an asset is renamed.
+`asset-path-case` checks complete literal values where they are declared, including fixture data, literal fallbacks with `||` or `??`, and runtime TypeScript namespace constants. It skips comments, external URLs, dynamic imports, interpolated or concatenated paths, ambiguous relative JSX URLs and unsafe URL escapes. It does not evaluate project code, load build settings, inspect Tailwind classes or search untouched source files when an asset is renamed.
 
 ## import-path-case
 
@@ -127,6 +129,7 @@ RuleKite [error] import-path-case: module paths differ in case and may fail on c
 | `./components/Header.tsx` | `src/components/Header.tsx` | Explicit file name |
 | `./components/Header` | `src/components/Header.tsx` | Omitted extension |
 | `./components/card` | `src/components/card/index.tsx` | Directory entry point |
+| `./components/card/` | `src/components/card/index.tsx` | Directory entry point only |
 | `@/components/Header` | `src/components/Header.tsx` | Configured alias mapping `@` to `src` |
 | `./reporter.js` | `src/reporter.ts` | TypeScript extension substitution |
 

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { unlinkSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { createTwoFilesPatch } from 'diff';
@@ -92,11 +92,19 @@ export async function init(version: string, preview: boolean, migrate = false): 
   console.log('Pre-commit manager: ' + mode);
   if (hook) console.log('Hook installation: ' + (proposed.automatic ? 'RuleKite postinstall' : 'project prepare'));
   if (issue) console.log('Action required: ' + issue);
+  // check-ignore skips tracked files and works before the config has been created.
+  const ignored = spawnSync('git', ['check-ignore', '-q', '--', 'rulekite.jsonc'], { stdio: 'ignore' }).status === 0;
+  if (ignored) {
+    const impact = proposed.automatic
+      ? 'Fresh clones will skip automatic hook installation.'
+      : 'Staged checks will use the default settings.';
+    console.warn('Warning: Git ignores rulekite.jsonc. ' + impact + ' Review it, then run git add -f rulekite.jsonc and commit it.');
+  }
   if (proposed.globalCacheChange) {
     console.log('This pnpm version requires disabling the side-effects cache for the entire project.');
   }
   if (!edits.length && !install && proposed.native?.state !== 'missing') {
-    if (!issue) console.log('RuleKite is already configured. No changes needed.');
+    if (!issue && !ignored) console.log('RuleKite is already configured. No changes needed.');
     return;
   }
   for (const { path, before, after } of edits) {

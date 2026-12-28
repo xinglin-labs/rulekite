@@ -62,6 +62,9 @@ export function resolvePath(path: string, ref: Reference, options: PathOptions) 
   const input = ref.value.slice(prefix.length);
   const suffix = ref.kind === 'import' ? '' : input.match(/[?#].*$/s)?.[0] ?? '';
   const parts = input.slice(0, input.length - suffix.length).split('/');
+  // Keep the slash in the lookup and the fix so only directory entries can match.
+  const trailingSlash = ref.kind === 'import' && input.endsWith('/') ? '/' : '';
+  if (trailingSlash) parts.pop();
   // Remember the input segment for each Git path segment so "../" and aliases survive a fix.
   const stack = base ? base.split('/').map(name => ({ name, index: -1 })) : [];
   const floor = anchored ? stack.length : 0;
@@ -77,7 +80,7 @@ export function resolvePath(path: string, ref: Reference, options: PathOptions) 
     }
   }
   if (stack.at(-1)?.index !== parts.length - 1) return;
-  const target = stack.map(item => item.name).join('/');
+  const target = stack.map(item => item.name).join('/') + trailingSlash;
 
   function correction(actual: string) {
     const corrected = [...parts];
@@ -87,7 +90,7 @@ export function resolvePath(path: string, ref: Reference, options: PathOptions) 
       if (index >= 0) corrected[index] = withCase(parts[index]!, name, real);
       else if (real !== name) return; // The mismatch is in the configured directory itself.
     }
-    return prefix + corrected.join('/') + suffix;
+    return prefix + corrected.join('/') + trailingSlash + suffix;
   }
   return { target, correction };
 }

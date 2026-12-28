@@ -65,16 +65,33 @@ function section(value: unknown, path: string, keys: string[]): Record<string, u
   return value;
 }
 
+function compileExclusions(exclude: string[]) {
+  // Next.js route groups and dynamic segments are literal directory names.
+  const patterns = exclude.map(pattern => pattern.replace(/[()[\]]/g, '\\$&'));
+  return picomatch(patterns, {
+    dot: true,
+    nonegate: true,
+    noext: true,
+    strictBrackets: true,
+  });
+}
+
 function exclusions(value: unknown, path: string): string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) invalid(path + ' must be an array of repository-relative paths.');
-  return value.map(pattern => {
+  return value.map((pattern, index) => {
     if (typeof pattern !== 'string' || !pattern.trim()) invalid(path + ' requires non-empty strings.');
     const relative = pattern.replace(/^\.\//, '');
     if (!relative || /^[!/]|^[A-Za-z]:|\\/.test(relative) || relative.split('/').includes('..')) {
       invalid(path + ' requires repository-relative paths. Received ' + JSON.stringify(pattern) + '.');
     }
-    return relative.endsWith('/') ? relative + '**' : relative;
+    const normalized = relative.endsWith('/') ? relative + '**' : relative;
+    try {
+      compileExclusions([normalized]);
+    } catch {
+      invalid(path + '[' + index + '] contains an invalid glob: ' + JSON.stringify(pattern) + '.');
+    }
+    return normalized;
   });
 }
 
@@ -173,14 +190,7 @@ export function isSourceFile(path: string): boolean {
 }
 
 export function createFilter(exclude: string[], matches = isSourceFile) {
-  // Next.js route groups and dynamic segments are literal directory names.
-  const patterns = exclude.map(pattern => pattern.replace(/[()[\]]/g, '\\$&'));
-  const ignored = picomatch([...defaultExcludes, ...patterns], {
-    dot: true,
-    nonegate: true,
-    noext: true,
-    strictBrackets: true,
-  });
+  const ignored = compileExclusions([...defaultExcludes, ...exclude]);
   return (path: string) => matches(path) && !ignored(path);
 }
 

@@ -66,7 +66,10 @@ describe('automatic installation scope', () => {
     expect(existsSync(file(hook))).toBe(false);
   });
 
-  it.each(['{', '{"hooks":{"autoInstall":"true"}}'])('warns without installing on invalid config %#', value => {
+  it.each([
+    '{', '{"hooks":{"autoInstall":"true"}}',
+    '{"hooks":{"autoInstall":true},"files":{"exclude":["src/{ui,lib/**"]}}',
+  ])('warns without installing on invalid config %#', value => {
     write('rulekite.jsonc', value);
     expect(run()).toMatchObject({ status: 0, output: expect.stringContaining('skipping automatic setup') });
     expect(existsSync(file(hook))).toBe(false);

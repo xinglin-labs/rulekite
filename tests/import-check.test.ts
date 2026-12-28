@@ -1,44 +1,8 @@
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { writeFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { useStagedRepo } from './staged-repo.js';
 
-const bin = fileURLToPath(new URL('../dist/cli.mjs', import.meta.url));
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
-env.GIT_CONFIG_NOSYSTEM = '1';
-let cwd: string;
-
-function git(...args: string[]) {
-  return execFileSync('git', args, { cwd, env, encoding: 'utf8' });
-}
-
-// Stage case-only changes independently of the host file system.
-function stage(path: string, contents = '') {
-  const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd, env, input: contents, encoding: 'utf8' });
-  git('update-index', '--add', '--cacheinfo', '100644,' + oid.trim() + ',' + path);
-}
-
-function check() {
-  const result = spawnSync(process.execPath, [bin, 'check', '--staged'], {
-    cwd: join(cwd, 'src'), env, encoding: 'utf8',
-  });
-  if (result.error) throw result.error;
-  return { status: result.status, output: result.stdout + result.stderr };
-}
-
-beforeEach(() => {
-  cwd = mkdtempSync(join(tmpdir(), 'rulekite imports '));
-  env.GIT_CONFIG_GLOBAL = join(cwd, 'empty.gitconfig');
-  git('init', '-q');
-  git('config', 'user.name', 'Test Author');
-  git('config', 'user.email', 'test@example.invalid');
-  git('config', 'core.ignorecase', 'false');
-  mkdirSync(join(cwd, 'src'));
-});
-
-afterEach(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
+const { git, stage, check, path } = useStagedRepo();
 
 describe('import-path-case staged checks', () => {
   it('checks a stale import only when its file changes, using complete staged content and indexed paths', () => {
@@ -53,8 +17,8 @@ describe('import-path-case staged checks', () => {
     git('commit', '-qm', 'Rename the component only');
 
     stage('src/Page.tsx', original + '\nexport default () => <Header />;');
-    writeFileSync(join(cwd, 'src/Page.tsx'), fixed);
-    writeFileSync(join(cwd, 'src/Header.tsx'), '');
+    writeFileSync(path('src/Page.tsx'), fixed);
+    writeFileSync(path('src/Header.tsx'), '');
     const before = git('ls-files', '--stage');
     const result = check();
     expect(result.status).toBe(1);
@@ -76,7 +40,7 @@ describe('import-path-case staged checks', () => {
         },
       },
     }));
-    writeFileSync(join(cwd, 'rulekite.jsonc'), '{}');
+    writeFileSync(path('rulekite.jsonc'), '{}');
     stage('components/Widgets/Button/index.tsx');
     const wrong = "export { Button } from '@/ui/widgets/Button';";
     stage('src/ignored.ts', wrong);

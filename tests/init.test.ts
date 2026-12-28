@@ -36,6 +36,27 @@ beforeEach(() => {
 afterEach(() => rmSync(cwd, { recursive: true, force: true }));
 
 describe('init preview and confirmation', () => {
+  it('warns before setup and on repeat runs until the ignored config is tracked', () => {
+    write('.gitignore', '*.jsonc\n');
+    write('package.json', '{"packageManager":"pnpm@12.29.0","devDependencies":{"rulekite":"1.0.0"}}\n');
+    mkdirSync(file('node_modules'));
+    symlinkSync(fileURLToPath(new URL('../', import.meta.url)), file('node_modules/rulekite'), 'junction');
+    const warning = /Git ignores rulekite\.jsonc.*hook.*git add -f rulekite\.jsonc/i;
+    const preview = run(['init', '--dry-run']);
+    expect(preview).toMatchObject({ status: 0, output: expect.stringMatching(warning) });
+    expect(existsSync(file('rulekite.jsonc'))).toBe(false);
+    expect(run(['init'], 'yes\n')).toMatchObject({ status: 0, output: expect.stringMatching(warning) });
+    expect(JSON.parse(text('rulekite.jsonc')).hooks.autoInstall).toBe(true);
+    expect(text('.gitignore')).toBe('*.jsonc\n');
+    expect(git('ls-files', '--', 'rulekite.jsonc').toString()).toBe('');
+    expect(run().output).toMatch(warning);
+    git('add', '-f', 'rulekite.jsonc');
+    const tracked = run();
+    expect(tracked.status).toBe(0);
+    expect(tracked.output).toContain('already configured');
+    expect(tracked.output).not.toContain('Git ignores');
+  });
+
   it.each(['', 'n\n', '\n', 'maybe\n'])('does not write on rejection or EOF %#', input => {
     const { status, output } = run(['init'], input);
     expect(status).toBe(0);

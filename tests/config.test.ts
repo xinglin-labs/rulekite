@@ -57,6 +57,13 @@ describe('file selection', () => {
 });
 
 describe('rulekite.jsonc', () => {
+  it('validates globs for global and disabled rule exclusions with the same literal route syntax', () => {
+    const exclude = ['app/(docs)/[id]/', 'src/{ui,lib/**'];
+    expect(() => readConfig(JSON.stringify({ files: { exclude } }))).toThrow('files.exclude[1]');
+    const rules = { 'import-path-case': { level: 'off', exclude } };
+    expect(() => readConfig(JSON.stringify({ rules }))).toThrow('rules.import-path-case.exclude[1]');
+  });
+
   it('defaults missing settings and allows schema hints, comments, a BOM and trailing commas', () => {
     const defaults = readConfig();
     expect(defaults.rules['max-file-lines']).toEqual({ level: 'error', exclude: [], options: { max: 500 } });

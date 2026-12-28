@@ -78,6 +78,7 @@ describe('module path resolution', () => {
     ['src/UI/Panel.tsx', './ui/panel', './UI/Panel'],
     ['src/UI/Panel.tsx', './UI/Panel.TSX', './UI/Panel.tsx'],
     ['src/UI/index.ts', './ui', './UI'],
+    ['src/UI.js/index.ts', './ui.js/', './UI.js/'],
     ['src/UI/index.ts', './UI/Index', './UI/index'],
     ['src/Workspace.types.ts', './workspace.types', './Workspace.types'],
     ['src/Types.d.ts', './types', './Types'],
@@ -97,6 +98,13 @@ describe('module path resolution', () => {
     expect(find(corrected)).toEqual([]);
   });
 
+  it('leaves an existing asset to asset-path-case even when a declaration has different casing', () => {
+    const { find } = lookup(['src/logo.svg', 'src/Logo.svg.d.ts'], { '@': 'src' });
+    expect(find('./logo.svg')).toEqual([]);
+    expect(find('@/logo.svg')).toEqual([]);
+    expect(find('./LOGO.svg')).toEqual([]);
+  });
+
   it('keeps exact matches across inferred and explicit targets and lists every ambiguous match', () => {
     const { find } = lookup(['src/App.ts', 'src/app.js', 'src/APP/index.tsx']);
     expect(find('./App.js')).toEqual([]);
@@ -106,6 +114,26 @@ describe('module path resolution', () => {
     expect(result).toHaveLength(1);
     for (const file of ['src/App.ts', 'src/app.js', 'src/APP/index.tsx']) expect(result[0]).toContain(file);
     expect(result[0]).not.toContain('Use "');
+  });
+
+  it('resolves a trailing slash only as a directory and keeps it in the correction', () => {
+    const context = createPathContext(() => [
+      'src/helpers/index.js', 'src/Helpers.js', 'src/Standalone.js', 'src/Tools/index.js', 'src/tools/index.cjs',
+    ]);
+    const rule = importPathCase({ '@': 'src' }, 'error', [], context);
+    const check = (value: string) => rule.check({
+      path: 'src/main.cjs', source: Buffer.from('require(' + JSON.stringify(value) + ')'),
+    });
+    expect(check('./Helpers/')).toEqual([expect.stringContaining('Use "./helpers/"')]);
+    expect(check('@/Helpers/')).toEqual([expect.stringContaining('Use "@/helpers/"')]);
+    expect(check('./helpers/')).toEqual([]);
+    expect(check('./standalone/')).toEqual([]);
+    expect(check('./Helpers')).toEqual([]);
+    const ambiguous = check('./TOOLS/');
+    expect(ambiguous).toHaveLength(1);
+    expect(ambiguous[0]).toContain('src/Tools/index.js');
+    expect(ambiguous[0]).toContain('src/tools/index.cjs');
+    expect(ambiguous[0]).not.toContain('Use "');
   });
 
   it('uses runtime extension substitution only for TypeScript importers', () => {

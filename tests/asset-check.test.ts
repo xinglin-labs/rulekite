@@ -1,44 +1,8 @@
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { useStagedRepo } from './staged-repo.js';
 
-const bin = fileURLToPath(new URL('../dist/cli.mjs', import.meta.url));
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
-env.GIT_CONFIG_NOSYSTEM = '1';
-let cwd: string;
-
-function git(...args: string[]) {
-  return execFileSync('git', args, { cwd, env, encoding: 'utf8' });
-}
-
-// Write names directly to the index so the same tests work on case-insensitive file systems.
-function stage(path: string, contents = '', mode = '100644') {
-  const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd, env, input: contents, encoding: 'utf8' });
-  git('update-index', '--add', '--cacheinfo', mode + ',' + oid.trim() + ',' + path);
-}
-
-function check() {
-  const result = spawnSync(process.execPath, [bin, 'check', '--staged'], {
-    cwd: join(cwd, 'src'), env, encoding: 'utf8',
-  });
-  if (result.error) throw result.error;
-  return { status: result.status, output: result.stdout + result.stderr };
-}
-
-beforeEach(() => {
-  cwd = mkdtempSync(join(tmpdir(), 'rulekite assets '));
-  env.GIT_CONFIG_GLOBAL = join(cwd, 'empty.gitconfig');
-  git('init', '-q');
-  git('config', 'user.name', 'Test Author');
-  git('config', 'user.email', 'test@example.invalid');
-  git('config', 'core.ignorecase', 'false');
-  mkdirSync(join(cwd, 'src'));
-});
-
-afterEach(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
+const { git, stage, check, path } = useStagedRepo();
 
 describe('asset-path-case staged checks', () => {
   it('uses the complete index and complete staged source even when disk paths match the wrong reference', () => {
@@ -48,9 +12,9 @@ describe('asset-path-case staged checks', () => {
     git('commit', '-qm', 'Existing asset and reference');
     expect(check().status).toBe(0);
     stage('src/page.tsx', line + '\nexport default () => <img src={logo}/>;');
-    mkdirSync(join(cwd, 'public/icons'), { recursive: true });
-    writeFileSync(join(cwd, 'public/icons/my logo.png'), '');
-    writeFileSync(join(cwd, 'src/page.tsx'), 'const logo = "/Icons/My%20Logo.PNG";');
+    mkdirSync(path('public/icons'), { recursive: true });
+    writeFileSync(path('public/icons/my logo.png'), '');
+    writeFileSync(path('src/page.tsx'), 'const logo = "/Icons/My%20Logo.PNG";');
     const before = git('ls-files', '--stage');
     const mismatch = check();
     expect(mismatch.status).toBe(1);
@@ -64,6 +28,22 @@ describe('asset-path-case staged checks', () => {
     stage('public/icons/my logo.png');
     expect(check().output).toContain('"/icons/my%20logo.png"');
     git('update-index', '--force-remove', 'public/icons/my logo.png');
+    expect(check().status).toBe(0);
+  });
+
+  it('reports runtime fallback paths without treating ambient namespaces or asset declarations as imports', () => {
+    stage('public/logo.svg');
+    stage('src/logo.svg');
+    stage('src/Logo.svg.d.ts', "export namespace Branding { const logo = '/Logo.svg'; }");
+    const imports = "import logo from './logo.svg';";
+    stage('src/view.tsx', imports + "export const icon = <img src={logo ?? '/Logo.svg'} />;");
+    const result = check();
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('"src/view.tsx"');
+    expect(result.output).toContain('Use "/logo.svg"');
+    expect(result.output).not.toContain('import-path-case');
+    expect(result.output).not.toContain('Logo.svg.d.ts');
+    stage('src/view.tsx', imports + "export const icon = <img src={logo ?? '/logo.svg'} />;");
     expect(check().status).toBe(0);
   });
 
@@ -85,7 +65,7 @@ describe('asset-path-case staged checks', () => {
     stage('src/Fonts/Test.woff2');
     stage('src/main.ts', "import book from '@/book.pdf';\nconst menu = [{ icon: '/marker.svg' }];");
     stage('src/style.scss', '.icon { src: url("./fonts/test.woff2?v=1") }');
-    writeFileSync(join(cwd, 'rulekite.jsonc'), '{}');
+    writeFileSync(path('rulekite.jsonc'), '{}');
     const result = check();
     expect(result.status).toBe(0);
     expect(result.output).toContain('RuleKite [warn] asset-path-case');

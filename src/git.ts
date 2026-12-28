@@ -19,7 +19,7 @@ function git(args: string[], input?: string): Buffer {
   }
 }
 
-export function stagedSettings() {
+export function stagedSettings(omitted: ReadonlySet<string>) {
   const raw = git([
     'ls-files', '--stage', '--full-name', '-z', '--',
     ':(top,literal)package.json', ':(top,literal)rulekite.jsonc',
@@ -27,6 +27,7 @@ export function stagedSettings() {
   const entries: Entry[] = [];
   for (const record of raw.split('\0')) {
     if (!record) continue;
+    if (omitted.has(record.slice(record.indexOf('\t') + 1))) continue;
     const match = /^100(?:644|755) ([a-f0-9]+) 0\t(package\.json|rulekite\.jsonc)$/.exec(record);
     if (!match) throw new Error('Expected regular, resolved package.json and rulekite.jsonc files in the Git index.');
     entries.push({ oid: match[1]!, path: match[2]! });
@@ -44,22 +45,38 @@ export interface StagedEntry extends Entry {
   added: boolean;
 }
 
-export function stagedFiles(): StagedEntry[] {
+export function stagedChanges() {
   // Disabling rename detection turns a rename into a deletion and an addition.
   // The addition carries the destination path and its complete staged content.
-  const raw = git([
-    'diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff',
-    '--no-relative', '--diff-filter=AMT', '-z', '--',
-  ]);
-  const fields = new TextDecoder('utf-8', { fatal: true }).decode(raw).split('\0');
+  const diff = ['diff', '--cached', '--no-renames', '--no-ext-diff', '--no-relative', '-z'];
+  // ls-files includes intent-to-add placeholders. Compare Git's two views of
+  // additions so a real empty file with the same blob ID remains a valid target.
+  const visible = git([...diff, '--ita-visible-in-index', '--diff-filter=A', '--name-only', '--']);
+  const omitted = new Set(visible.toString('utf8').split('\0').filter(Boolean));
+  const raw = git([...diff, '--ita-invisible-in-index', '--raw', '--no-abbrev', '--diff-filter=AMTD', '--']);
+  const decode = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   const entries: StagedEntry[] = [];
-  for (let i = 0; i < fields.length - 1; i += 2) {
-    const [, mode, , oid, status] = fields[i]!.split(' ');
-    const path = fields[i + 1];
-    if (!mode || !oid || !status || !path) throw new Error('Unexpected git diff output.');
+  let offset = 0;
+  while (offset < raw.length) {
+    const headerEnd = raw.indexOf(0, offset);
+    const pathEnd = raw.indexOf(0, headerEnd + 1);
+    const [, mode, , oid, status] = raw.toString('ascii', offset, headerEnd).split(' ');
+    if (!mode || !oid || !status || headerEnd < 0 || pathEnd <= headerEnd + 1) {
+      throw new Error('Unexpected git diff output.');
+    }
+    const bytes = raw.subarray(headerEnd + 1, pathEnd);
+    offset = pathEnd + 1;
+    // A tracked path re-added with -N is a deletion. Deleted names never need
+    // source checks, so tolerate legacy encodings just as ls-files does.
+    if (status === 'D') {
+      omitted.add(bytes.toString('utf8'));
+      continue;
+    }
+    const path = decode.decode(bytes);
+    if (status === 'A') omitted.delete(path);
     if (mode === '100644' || mode === '100755') entries.push({ path, oid, added: status === 'A' });
   }
-  return entries;
+  return { entries, omitted };
 }
 
 export function headDirectories(): Set<string> {
@@ -93,10 +110,12 @@ export function* readBlobs(entries: Entry[]) {
 }
 
 // Include unchanged and excluded targets. Only their indexed names are needed.
-export function* indexedPaths(): Iterable<string> {
+export function* indexedPaths(omitted: ReadonlySet<string>): Iterable<string> {
   const data = git(['ls-files', '--stage', '--full-name', '-z', '--', ':/']);
   for (const entry of data.toString('utf8').split('\0')) {
     const header = /^100(?:644|755) [a-f0-9]+ 0\t/.exec(entry);
-    if (header) yield entry.slice(header[0].length);
+    if (!header) continue;
+    const path = entry.slice(header[0].length);
+    if (!omitted.has(path)) yield path;
   }
 }

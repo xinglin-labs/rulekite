@@ -1,6 +1,5 @@
-import { invalidNesting, type ElementInfo } from './content.js';
+import { invalidNesting, usesHostAttribute, type ElementInfo } from './content.js';
 import { externalComponent } from './external.js';
-import { hostProps } from './jsx.js';
 import type { Interpreter } from './evaluate.js';
 import {
   field, guardedItem, is, knownBranch, merge, props, type Choice, type Element, type Props, type Site, type Unknown, type Value,
@@ -133,11 +132,15 @@ export class Renderer {
       this.calls.pop();
       return;
     }
-    // Follow the same condition as the host and children. In particular,
-    // href={flag ? '/a' : '/b'} is interactive on both paths.
+    const tag = is(target, 'library')
+      ? externalComponent(target.source, target.name, attributes(el.props, false), el.props.spread)
+      : typeof target === 'string' ? target : undefined;
+    // Spreads, slots and dynamic tags can only be filtered once the host is known.
+    // A conditional library flag can itself determine which host receives the props.
     for (const [key, value] of el.props.fields) {
       if (!is(value, 'choice') || key === 'children') continue;
-      if (!hostProps.has(key.toLowerCase()) && key !== 'asChild' && key !== 'legacyBehavior') continue;
+      const selectsHost = !tag && is(target, 'library') && (key === 'asChild' || key === 'legacyBehavior');
+      if (!selectsHost && (!tag || !usesHostAttribute(tag, key, stack))) continue;
       this.branch(value, selected => {
         const fields = new Map(el.props.fields);
         fields.set(key, selected);
@@ -145,9 +148,6 @@ export class Renderer {
       });
       return;
     }
-    const tag = is(target, 'library')
-      ? externalComponent(target.source, target.name, attributes(el.props, false), el.props.spread)
-      : typeof target === 'string' ? target : undefined;
     if (tag === '#slot' && is(children, 'element')) {
       const forwarded = props();
       merge(forwarded, el.props);

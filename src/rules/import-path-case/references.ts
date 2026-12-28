@@ -19,7 +19,7 @@ export function moduleReferences(program: Program): Reference[] {
     }
     if (!isNode(node)) return;
 
-    const scope = parent.enter(node as t.Node, program);
+    const scope = parent.enter(node as t.Node);
     switch (node.type) {
       case 'ImportDeclaration':
       case 'ExportAllDeclaration':
@@ -44,8 +44,11 @@ export function moduleReferences(program: Program): Reference[] {
         }
         break;
     }
+    // Method names and decorators are evaluated outside the parameter scope.
+    const method = node.type === 'ClassMethod' || node.type === 'ClassPrivateMethod' || node.type === 'ObjectMethod';
     for (const key in node) {
-      if (key !== 'loc' && key !== 'extra') visit(node[key], scope);
+      if (key === 'loc' || key === 'extra') continue;
+      visit(node[key], method && (key === 'key' || key === 'decorators') ? parent : scope);
     }
   }
 

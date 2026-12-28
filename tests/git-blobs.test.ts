@@ -1,10 +1,22 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { useStagedRepo } from './staged-repo.js';
 
 const { path, stage, check, git } = useStagedRepo();
 
 describe('staged Git blob batches', () => {
+  it.each(['GIT_TRACE', 'GIT_TRACE2'])('reads a tiny blob with %s enabled', trace => {
+    stage('x.js', '1');
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+    const bin = fileURLToPath(new URL('../dist/cli.mjs', import.meta.url));
+    const result = spawnSync(process.execPath, [bin, 'check', '--staged'], {
+      cwd: path('.'), env: { ...env, [trace]: '1' }, encoding: 'utf8',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('1 staged file checked');
+  });
+
   it('handles over 128 MiB of repeated content and still checks the last file', () => {
     const cwd = path('.');
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));

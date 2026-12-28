@@ -1,6 +1,7 @@
 import type * as t from '@babel/types';
+import { mutateList } from './collections.js';
 import {
-  choose, field, guardedItem, inverse, is, keyOf, lazy, list, props, Scope, truth, unknown,
+  choose, field, guardedItem, inverse, is, keyOf, lazy, props, Scope, truth, unknown,
   type Read, type Unknown, type Value,
 } from './values.js';
 
@@ -58,7 +59,9 @@ function assignment(stmt: t.Statement, scope: Scope, evaluate: Evaluate) {
   if (stmt.type !== 'ExpressionStatement') return;
   const expr = stmt.expression;
   if (expr.type === 'AssignmentExpression' && expr.left.type === 'Identifier') {
-    return { key: expr.left.name, value: expr.operator === '=' ? evaluate(expr.right, scope) : unknown() };
+    if (expr.right.type === 'Identifier') scope.trackAlias(expr.left.name, expr.right.name);
+    scope.assign(expr.left.name, expr.operator === '=' ? evaluate(expr.right, scope) : unknown());
+    return;
   }
   if (expr.type !== 'CallExpression' || expr.callee.type !== 'MemberExpression' ||
       expr.callee.object.type !== 'Identifier') return;
@@ -66,16 +69,10 @@ function assignment(stmt: t.Statement, scope: Scope, evaluate: Evaluate) {
   const method = keyOf(expr.callee.property);
   if (!method || !['push', 'pop', 'shift', 'unshift', 'splice'].includes(method)) return;
   const current = scope.get(key);
-  if (!is(current, 'list')) return;
-  if (current.length) return { key, value: unknown() };
-  const items = [...current.items];
-  const args = expr.arguments.map(arg => evaluate(arg, scope));
-  if (method === 'pop') items.pop();
-  else if (method === 'shift') items.shift();
-  else if (method === 'push') items.push(...args);
-  else if (method === 'unshift') items.unshift(...args);
-  else return { key, value: unknown() };
-  return { key, value: items.length > 512 ? unknown() : list(items) };
+  if (!is(current, 'list') && !is(current, 'choice')) return;
+  const next = method === 'splice' ? unknown() :
+    mutateList(current, method, expr.arguments.map(arg => evaluate(arg, scope)));
+  scope.replaceList(key, current, next);
 }
 
 const statements = (s: t.Statement) => s.type === 'BlockStatement' ? s.body : [s];
@@ -87,6 +84,9 @@ function declare(node: t.Node, scope: Scope, evaluate: Evaluate) {
     scope.bind(node.id.name, lazy(() => evaluate(node, scope)));
   } else if (node.type === 'VariableDeclaration') {
     for (const entry of node.declarations) {
+      if (entry.id.type === 'Identifier' && entry.init?.type === 'Identifier') {
+        scope.trackAlias(entry.id.name, entry.init.name);
+      }
       const capture = scope.capture();
       bindPattern(entry.id, lazy(() => evaluate(entry.init, capture)), scope, evaluate);
     }
@@ -99,8 +99,8 @@ function declare(node: t.Node, scope: Scope, evaluate: Evaluate) {
   }
 }
 
-export function parameters(fn: t.Function, args: Value[], parent: Scope, evaluate: Evaluate) {
-  const scope = parent.child();
+export function parameters(fn: t.Function, args: Value[], parent: Scope, evaluate: Evaluate, structural = true) {
+  const scope = parent.child(structural);
   if (fn.type === 'ClassMethod') {
     const self = props();
     self.fields.set('props', args[0]);
@@ -114,6 +114,13 @@ export function parameters(fn: t.Function, args: Value[], parent: Scope, evaluat
     }
   });
   return scope;
+}
+
+// At a concrete component invocation the caller already selected the props.
+// In a definition or mapping callback keep the identity of local guards.
+export function guardValue(node: t.Node, scope: Scope, evaluate: Evaluate): Value {
+  if (scope.structural && node.type === 'Identifier') return scope.get(node.name, true);
+  return evaluate(node, scope);
 }
 
 export type Guard = Unknown | (() => boolean | Unknown);
@@ -130,15 +137,25 @@ export function evaluateBlock(
 ): Exit {
   if (depth > 64) return { done: true, value: unknown() };
   for (const stmt of body) if (stmt.type === 'FunctionDeclaration') declare(stmt, scope, evaluate);
+  let position = 0;
+  const initialGuards = guards;
   const early: { test: Unknown; value: Value }[] = [];
   const finish = (value: Value, done: boolean) => {
+    // A return stops ordinary statements, but later function declarations
+    // are still available to earlier JSX, including opaque callback props.
+    if (inspect && done) for (let i = position + 1; i < body.length; i++) {
+      const later = body[i]!;
+      if (later.type === 'FunctionDeclaration') inspect(later, scope, initialGuards);
+    }
     for (let i = early.length - 1; i >= 0; i--) value = choose(early[i]!.test, early[i]!.value, value);
     return { value, done };
   };
-  for (const stmt of body) {
+  for (; position < body.length; position++) {
+    const stmt = body[position]!;
     if (stmt.type === 'IfStatement') {
       inspect?.(stmt.test, scope, guards);
-      const test = truth(evaluate(stmt.test, scope));
+      const predicate = truth(guardValue(stmt.test, scope, evaluate));
+      const test = scope.structural && typeof predicate === 'boolean' ? unknown() : predicate;
       const branch = (node: t.Statement | null | undefined, guard: Unknown | boolean) => {
         const child = scope.child();
         if (!node || guard === false) return { child, ...fallthrough };
@@ -169,8 +186,7 @@ export function evaluateBlock(
     if (stmt.type === 'ReturnStatement') {
       return finish(inspect ? undefined : evaluate(stmt.argument, scope), true);
     }
-    const update = assignment(stmt, scope, evaluate);
-    if (update) scope.assign(update.key, update.value);
+    assignment(stmt, scope, evaluate);
     if (!inspect && ['TryStatement', 'SwitchStatement', 'ForStatement', 'WhileStatement'].includes(stmt.type)) {
       return finish(unknown(), true);
     }

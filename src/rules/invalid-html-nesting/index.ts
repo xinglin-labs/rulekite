@@ -32,13 +32,18 @@ export function checkNesting(
     if (!possible.has(path) && previous.isWeb(path) &&
         now.mayUseFactory(path) === previous.mayUseFactory(path)) continue;
     if (edited.has(path)) checked.add(path);
-    const issues = inspect(path);
-    if (!issues.size) continue;
+    const occurrences = inspect.raw(path);
+    if (!occurrences.size) continue;
+    // Compare the actual occurrences before deduplicating the output. An
+    // unrelated use in the definition file can appear or disappear without
+    // changing the caller. Only a reported issue can hide a new occurrence.
+    const compare = !edited.has(path) && previous.isWeb(path);
+    const issues = compare ? new Map(occurrences) : inspect.withoutDefinitionDuplicates(path);
     // Remove exact matches first. A relocated definition can consume one
     // remaining match at the same caller, never all siblings at that site.
-    if (!edited.has(path) && previous.isWeb(path)) {
+    if (compare) {
       const remaining = new Map<string, number>();
-      for (const [id, old] of historical(path)) {
+      for (const [id, old] of historical.raw(path)) {
         if (!issues.delete(id)) remaining.set(old.key, (remaining.get(old.key) ?? 0) + 1);
       }
       for (const [id, issue] of issues) {

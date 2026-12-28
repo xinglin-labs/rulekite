@@ -128,7 +128,8 @@ export function* readBlobs(entries: readonly Entry[]) {
   if (!entries.length) return;
   // Use object IDs so paths with spaces, colons or newlines stay out of the protocol.
   for (const { batch, bytes, start, end } of batches(entries)) {
-    const data = git(['cat-file', '--batch'], [...batch].join('\n') + '\n', bytes);
+    // The child process buffer also covers Git diagnostics such as GIT_TRACE.
+    const data = git(['cat-file', '--batch'], [...batch].join('\n') + '\n', bytes + 64 * 1024);
     const sources = new Map<string, Buffer>();
     let offset = 0;
     for (const expected of batch) {

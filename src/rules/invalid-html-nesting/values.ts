@@ -15,7 +15,8 @@ export interface List {
   kind: 'list';
   items: Value[];
   // A callback over an unknown collection describes possible rows, not a count.
-  length?: Unknown;
+  symbolicLength?: Unknown;
+  variableSize?: boolean;
   conditions?: Unknown[][];
 }
 export interface Library { kind: 'library'; source: string; name: string }
@@ -136,23 +137,25 @@ export function list(items: Value[]): List {
 export function guardedItem(source: List, index: number, value: Value): Value {
   const conditions = source.conditions?.[index];
   if (conditions) for (const test of conditions) value = choose(test, value, null);
-  return source.length ? choose(source.length, value, null) : value;
+  return value;
 }
 
-export type Read = () => Value;
+export type Read = (() => Value) & { predicate?: Unknown };
 export class Scope {
   private captured?: Scope;
+  private aliases?: Set<string>;
   writes?: Set<string>;
 
   constructor(
     readonly path: string, readonly parent?: Scope,
+    readonly structural: boolean = parent?.structural ?? true,
     private names = new Map<string, Read>(), readonly live: Scope = this,
   ) {}
 
   // Initializers may be evaluated lazily, but they read their declaration's
   // bindings. Share the table until a write. Closures still observe live names.
   capture() {
-    return this.captured ??= new Scope(this.path, this.parent, this.names, this.live);
+    return this.captured ??= new Scope(this.path, this.parent, this.structural, this.names, this.live);
   }
 
   assign(name: string, value: Value) {
@@ -164,8 +167,29 @@ export class Scope {
     this.set(name, value);
   }
 
-  child() {
-    return new Scope(this.path, this);
+  trackAlias(name: string, source: string) {
+    (this.aliases ??= new Set()).add(name).add(source);
+  }
+
+  // Keep writes local to this branch. Only force potential direct aliases,
+  // and verify identity since either name may have been rebound.
+  replaceList(name: string, previous: List | Choice, next: Value) {
+    const names = new Set([name]);
+    for (let scope: Scope | undefined = this; scope; scope = scope.parent) {
+      if (scope.aliases) for (const key of scope.aliases) {
+        const candidate = this.get(key);
+        // The two names can have separate choice wrappers after an if.
+        if (candidate === previous || (is(previous, 'choice') && is(candidate, 'choice') &&
+            previous.test === candidate.test && previous.yes === candidate.yes && previous.no === candidate.no)) {
+          names.add(key);
+        }
+      }
+    }
+    for (const key of names) this.assign(key, next);
+  }
+
+  child(structural = this.structural) {
+    return new Scope(this.path, this, structural);
   }
 
   bind(name: string, get: Read) {
@@ -176,10 +200,16 @@ export class Scope {
     this.bind(name, () => value);
   }
 
-  get(name: string): Value {
+  get(name: string, predicate = false): Value {
     const local = this.names.get(name);
-    if (local) return local();
-    if (this.parent) return this.parent.get(name);
+    if (local) {
+      const value = local();
+      // Associate repeated boolean guards with this binding, including
+      // its negation, without changing the concrete value passed as a prop.
+      if (predicate && typeof value === 'boolean') return local.predicate ??= unknown();
+      return value;
+    }
+    if (this.parent) return this.parent.get(name, predicate);
     if (name === 'undefined') return undefined;
     if (name === 'React') return { kind: 'library', source: 'react', name: '' };
     const result = unknown();

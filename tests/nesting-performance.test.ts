@@ -45,17 +45,34 @@ describe('caller analysis without repeated rendering', () => {
     }
   });
 
-  it('retains caller diagnostics when a method changes which issues are visible at the definition', () => {
+  it.each([
+    'class Boundary { handle() { return <Control Host={Tag}/> } }',
+    'export function Other(){ return <Control Host={Tag}/> }',
+  ])('does not promote a historical caller issue after fixing %s', use => {
     const { current, before, edited } = snapshots(`
       import {Tag} from './tag';
       export const Control = ({Host}) => <Host><button/></Host>;
-      class Boundary { handle() { return <Control Host={Tag}/> } }
+      ${use}
     `, { 'entry.tsx': "import {Control} from './boundary'; export const View=()=> <Control Host='button'/>" });
-    before.set('tag.ts', newTag);
-    current.set('tag.ts', oldTag);
+    expect(checkNesting(before, current, edited).findings).toEqual([]);
+    expect(checkNesting(current, before, edited).findings).toEqual([
+      { path: 'boundary.tsx', message: expect.stringContaining('<button> inside <button>') },
+    ]);
+  });
+
+  it('keeps a new caller violation even when another use in the definition file was already invalid', () => {
+    const { current, before, edited } = snapshots(`
+      export const Control = ({Host}) => <Host><button/></Host>;
+      export const Other = () => <Control Host="button"/>;
+    `, { 'entry.tsx': `
+      import {Control} from './boundary';
+      import {Tag} from './tag';
+      export const View = () => <Control Host={Tag}/>;
+    ` });
     expect(checkNesting(current, before, edited).findings).toEqual([
       { path: 'entry.tsx', message: expect.stringContaining('<button> inside <button>') },
     ]);
+    expect(checkNesting(before, current, edited).findings).toEqual([]);
   });
 
   it('checks a changed relationship within a non-render method at the direct caller', () => {
@@ -126,11 +143,28 @@ describe('caller analysis without repeated rendering', () => {
 });
 
 describe('import candidates', () => {
+  it.each([
+    "const Tag = (require)('./tag').Tag",
+    "const Tag = (( require )) (('./tag')).Tag",
+    "const Tag = (require /* loader */)('./tag').Tag",
+    "const load = name => import(name); const Tag = (require)('./tag').Tag",
+    "const load = name => require(name); const Tag = (require)('./tag').Tag",
+  ])('checks a changed dependency through a wrapped loader: %s', load => {
+    const { current, before, edited } = snapshots('', {
+      'entry.tsx': load + '; export const View = () => <button><Tag/></button>',
+    });
+    expect(checkNesting(current, before, edited).findings).toEqual([
+      { path: 'entry.tsx', message: expect.stringContaining('<button> inside <button>') },
+    ]);
+    expect(checkNesting(before, current, edited).findings).toEqual([]);
+  });
+
   it('avoids parsing unrelated Array.from calls without hiding real imports', () => {
     const parse = vi.fn(parseScript);
     const files = new Map([
       ['tag.ts', newTag],
       ['other.ts', 'export const values = Array.from(items)'],
+      ['resolve.ts', "const filename = (require).resolve('./tag')"],
       ['nested.ts', "const view = require (( './tag' ))"],
       ['dynamic.ts', "const load = () => import( /* comment */ './tag')"],
       ['named.ts', "import {Tag} from './tag'; Array.from([Tag])"],

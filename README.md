@@ -137,7 +137,7 @@ RuleKite [error] import-path-case: module paths differ in case and may fail on c
 
 In TypeScript, the rule also looks for TypeScript source and declaration files corresponding to `.js`, `.mjs` and `.cjs` imports. A suggested fix keeps the runtime extension. For example, `./Reporter.js` becomes `./reporter.js` when the source is `reporter.ts`.
 
-The rule scans staged `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts` and `.cts` files, including TypeScript declarations. It checks ordinary, side-effect and type-only imports, named and wildcard re-exports, dynamic `import()`, TypeScript references such as `typeof import('./Header')`, and CommonJS `require()`. A local parameter or binding named `require` is skipped unless it is a recognized Node.js `createRequire` loader. Paths must be literal strings. Variables, concatenation and template interpolation are skipped.
+The rule scans staged `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts` and `.cts` files, including TypeScript declarations. It checks ordinary, side-effect and type-only imports, named and wildcard re-exports, dynamic `import()`, TypeScript references such as `typeof import('./Header')`, and CommonJS `require()`. A local parameter or binding named `require` is skipped unless it is a recognized Node.js `createRequire` loader. RuleKite recognizes both ESM imports and CommonJS bindings such as `const { createRequire } = require("node:module")`. Paths must be literal strings. Variables, concatenation and template interpolation are skipped.
 
 Relative paths resolve from the importing file. Configure aliases explicitly for other local prefixes. Any exact match passes. If several files match only when ignoring case, the report lists all candidates. Missing modules are skipped. Renaming a module alone does not trigger a search through unchanged files for old references.
 
@@ -159,6 +159,17 @@ function EditButton() {
 
 // Valid
 <Dialog.Trigger asChild><button type="button">Edit</button></Dialog.Trigger>
+```
+
+A condition or an empty array does not excuse invalid markup. RuleKite inspects what a `map` or `flatMap` callback returns, even when there are no rows yet. It also tracks simple shared conditions so it can keep mutually exclusive tags apart.
+
+```tsx
+// Invalid even when rows is empty
+const summary = <p>{rows.map(row => <div key={row.id} />)}</p>;
+
+// Valid because the two anchors are on opposite branches
+const Tag = isLink ? 'a' : 'div';
+const details = <Tag>{!isLink && <a href="/details">Details</a>}</Tag>;
 ```
 
 The check covers parent and ancestor constraints, including nested interactive controls, forms and links, block elements in paragraphs, invalid list and table children, and children of void elements. Use one interactive element, move a block outside its paragraph or add the missing table row group. Findings include a line, a column, the relevant elements and a suggested fix.

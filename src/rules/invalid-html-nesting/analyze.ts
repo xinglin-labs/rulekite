@@ -1,5 +1,5 @@
 import type * as t from '@babel/types';
-import { evaluateBlock, hasEffects, parameters, type Guard, type Inspect } from './bindings.js';
+import { evaluateBlock, guardValue, hasEffects, parameters, type Guard, type Inspect } from './bindings.js';
 import { Interpreter } from './evaluate.js';
 import type { ModuleGraph } from './graph.js';
 import { isElementFactory } from './modules.js';
@@ -43,7 +43,12 @@ function collect(graph: ModuleGraph, path: string) {
         return;
       case 'ConditionalExpression':
       case 'LogicalExpression': {
-        if (nested || node.type === 'LogicalExpression' && node.operator === '??') break;
+        if (nested) break;
+        if (node.type === 'LogicalExpression' && node.operator === '??') {
+          visit(node.left, scope, guards, false, output);
+          visit(node.right, scope, guards, false, output);
+          return;
+        }
         const first = node.type === 'ConditionalExpression' ? node.test : node.left;
         visit(first, scope, guards, false, output);
         // Most ternaries only compute data or CSS. Read the predicate only
@@ -51,8 +56,8 @@ function collect(graph: ModuleGraph, path: string) {
         let test: boolean | Unknown | undefined;
         const arm = (child: t.Node, positive: boolean) => {
           const condition = () => {
-            test ??= truth(vm.evaluate(first, scope));
-            if (typeof test === 'boolean') return test === positive;
+            test ??= truth(guardValue(first, scope, vm.evaluate));
+            if (typeof test === 'boolean') return true;
             return positive ? test : inverse(test);
           };
           visit(child, scope, guards.concat(condition), false, output);
@@ -108,7 +113,7 @@ export function createAnalyzer(graph: ModuleGraph) {
     results.set(path, found);
     return found;
   }
-  return (path: string) => {
+  function withoutDefinitionDuplicates(path: string) {
     const visible = new Map(findings(path));
     for (const [id, issue] of visible) {
       if (!issue.indirect) continue;
@@ -123,9 +128,10 @@ export function createAnalyzer(graph: ModuleGraph) {
       }
     }
     return visible;
-  };
+  }
+  return { raw: findings, withoutDefinitionDuplicates };
 }
 
 export function analyze(graph: ModuleGraph, path: string) {
-  return createAnalyzer(graph)(path);
+  return createAnalyzer(graph).withoutDefinitionDuplicates(path);
 }

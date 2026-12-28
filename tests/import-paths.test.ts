@@ -100,6 +100,39 @@ describe('literal module references', () => {
     expect(moduleReferences(program).map(ref => ref.value)).toContain('./real');
   });
 
+  it.each([
+    "function f(x = require('./real')) { var require = lookup; require('./local') }",
+    "const f = (x = require('./real')) => { if (ok) { var require = lookup } require('./local') }",
+    "const obj = { [require('./real')](require) { require('./local') } }",
+    "class C { [require('./real')](require) { require('./local') } }",
+    "class C { [require('./real')]() { function require() {} require('./local') } }",
+  ])('resolves keys and defaults outside the method body: %s', source => {
+    const refs = moduleReferences(parseScript('view.js', source));
+    expect(refs.map(ref => ref.value)).toEqual(['./real']);
+  });
+
+  it.each([
+    "const {createRequire} = require('node:module'); function f() { const require = createRequire(__filename);",
+    "const {createRequire: make} = require('module'); function f() { const require = make(__filename);",
+    "const mod = require('module'); function f() { const require = mod.createRequire(__filename);",
+    "const mod = require(`node:module`); function f() { const require = mod.createRequire(__filename);",
+    "const make = require('node:module').createRequire; function f() { const require = make(__filename);",
+  ])('identifies Node loaders from CommonJS bindings: %s', prefix => {
+    const program = parseScript('view.cjs', prefix + " return require('./real') }");
+    expect(moduleReferences(program).map(ref => ref.value)).toEqual([expect.stringMatching(/^(node:)?module$/), './real']);
+  });
+
+  it.each([
+    "function f(x = require('./local'), require = custom) {}",
+    "function f(require) { const obj = { [require('./local')]() {} } }",
+    "const {createRequire} = require('custom'); function f(){ const require=createRequire(); require('./local') }",
+    "const {createRequire} = require('node:module'); function f(createRequire) { const require=createRequire(); require('./local') }",
+    "import {createRequire} from 'node:module'; function f(createRequire) { const require=createRequire(); require('./local') }",
+    "function f(require){const {createRequire}=require('module'); return () => {const require=createRequire(); require('./local')}}",
+  ])('does not trust shadowed loaders or parameters: %s', source => {
+    expect(moduleReferences(parseScript('view.js', source)).map(ref => ref.value)).not.toContain('./local');
+  });
+
   it('supports CommonJS top-level return and static template strings', () => {
     const refs = moduleReferences(parseScript('x.cjs', 'if (skip) return; require(`./Widget`);'));
     expect(refs.map(ref => ref.value)).toEqual(['./Widget']);

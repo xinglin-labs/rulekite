@@ -61,6 +61,30 @@ const requiredParents = new Map<string, Set<string>>([
   ...['caption', 'colgroup', 'thead', 'tbody', 'tfoot'].map(tag => [tag, names('table')] as const),
 ]);
 
+function restrictsFocus({ tag }: ElementInfo, index: number, ancestors: readonly ElementInfo[]) {
+  return tag === 'button' || tag === 'a' || tag === 'option' ||
+    (tag === 'legend' && ancestors[index - 1]?.tag === 'optgroup');
+}
+
+// During JSX parsing only the host is known. Rendering can also rule out irrelevant ancestors.
+export function usesHostAttribute(tag: string, key: string, ancestors?: readonly ElementInfo[]) {
+  switch (key.toLowerCase()) {
+    case 'tabindex': return !tag.startsWith('#') && (!ancestors || ancestors.some(restrictsFocus));
+    case 'id': return (tag === 'input' || labelable.has(tag)) && (!ancestors || ancestors.some(a => a.tag === 'label'));
+    case 'for': case 'htmlfor': return tag === 'label';
+    case 'href': return tag === 'a';
+    case 'type': return tag === 'input';
+    case 'controls': return tag === 'img' || media.has(tag);
+    case 'usemap': return tag === 'img';
+    case 'src': return media.has(tag);
+    case 'datetime': return tag === 'time';
+    case 'span': return tag === 'colgroup';
+    case 'multiple': case 'size': return tag === 'select';
+    case 'label': case 'value': return tag === 'option';
+    default: return false;
+  }
+}
+
 function attribute(node: ElementInfo, name: string) {
   return Object.hasOwn(node.attrs, name) ? node.attrs[name] : node.spread ? undefined : null;
 }
@@ -106,8 +130,7 @@ function descendant(
     return issue('self', `A <${tag}> element cannot contain another <${tag}>.`, 'Separate them into siblings.');
   }
 
-  if (tag === 'button' || tag === 'a' || tag === 'option' ||
-      (tag === 'legend' && ancestors[index - 1]?.tag === 'optgroup')) {
+  if (restrictsFocus(outer, index, ancestors)) {
     if (isInteractive(child)) {
       return issue('interactive', 'Interactive descendants are not allowed here.', 'Move the control outside or use one control.');
     }

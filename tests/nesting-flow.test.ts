@@ -10,6 +10,15 @@ function check(source: string) {
 
 describe('rendered expressions', () => {
   it.each([
+    '<p>{false && <div/>}</p>',
+    '<p>{"" ?? <div/>}</p>',
+    '<p>{[].map(x => <div/>)}</p>',
+    '<p>{rows.filter(() => false).map(x => <div/>)}</p>',
+    '<p>{[1].filter(x => x !== 1).map(x => <div/>)}</p>',
+    '<p>{[1].slice(1).map(x => <div/>)}</p>',
+    'function App(){const rows = [1]; rows.pop(); return <p>{rows.map(x => <div/>)}</p>}',
+    'const items = rows.map(x => <div/>); <p>{items.length === 0 && items}</p>',
+    'const items = [1].map(x => <div/>); <p>{items.length > 1 && items}</p>',
     'const wrap = child => <p>{child}</p>; export default wrap(<div/>);',
     '<p>{true && <div/>}</p>',
     '<p>{<div/>}</p>',
@@ -55,19 +64,12 @@ describe('rendered expressions', () => {
   it.each([
     '<button><a href={null}/></button>',
     '<button><a href="/go" {...attrs}/></button>',
-    '<p>{false && <div/>}</p>',
-    '<p>{"" ?? <div/>}</p>',
-    '<p>{[].map(x => <div/>)}</p>',
-    '<p>{rows.filter(() => false).map(x => <div/>)}</p>',
-    '<p>{[1].filter(x => x !== 1).map(x => <div/>)}</p>',
-    '<p>{[1].slice(1).map(x => <div/>)}</p>',
     '<p>{unknown(<div/>)}</p>',
     '<p><Unknown><div/></Unknown></p>',
     '<p>{(() => { const node = <div/>; return <span/> })()}</p>',
     '<svg><a><a/></a></svg>',
     '<table>\n  {/* row */}\n  <tbody><tr><td/></tr></tbody>\n</table>',
     'function App(){let body = <div/>; body = <span/>; return <p>{body}</p>}',
-    'function App(){const rows = [1]; rows.pop(); return <p>{rows.map(x => <div/>)}</p>}',
     'const body = ok ? <div/> : null; <p>{!ok && body}</p>',
     'function App({ok}) {let body; if (ok) body = <div/>; return <p>{!ok && body}</p>}',
     'function App(props){const T = props.active ? "button" : "div"; return <T>{!props.active && <button/>}</T>}',
@@ -156,10 +158,8 @@ describe('conditional collection members', () => {
     'const items = [<div/>].filter(() => flag); <p>{!flag && items}</p>',
     'const items = rows.filter(() => flag); <p>{!flag && items.map(x => <div/>)}</p>',
     'const items = [1,2].filter(() => flag).map(x => <div/>); <p>{!flag && items}</p>',
-    'const items = rows.map(x => <div/>); <p>{items.length === 0 && items}</p>',
-    'const items = [1].map(x => <div/>); <p>{items.length > 1 && items}</p>',
     'const items = [1].filter(() => flag).map(x => x); <p>{!flag && items.map(() => <div/>)}</p>',
-  ])('preserves empty and filtered paths: %s', source => {
+  ])('preserves mutually exclusive rows: %s', source => {
     expect(check(source)).toEqual([]);
   });
 

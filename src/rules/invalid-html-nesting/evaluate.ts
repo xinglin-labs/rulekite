@@ -1,5 +1,5 @@
 import type * as t from '@babel/types';
-import { evaluateBlock, parameters, type Evaluate } from './bindings.js';
+import { evaluateBlock, guardValue, parameters, type Evaluate } from './bindings.js';
 import { arrayCall } from './collections.js';
 import type { ModuleGraph } from './graph.js';
 import { jsx } from './jsx.js';
@@ -14,6 +14,13 @@ function propertyName(value: Value) {
 }
 
 function binary(op: string, left: Value, right: Value): Value {
+  // Correlate a repeated comparison without trying to prove a range.
+  if (['<', '>', '<=', '>='].includes(op)) {
+    if (is(left, 'unknown') && (typeof right === 'string' || typeof right === 'number')) {
+      return symbolFor(left, op + typeof right + ':' + right);
+    }
+    return unknown();
+  }
   if (op === '===' || op === '!==') {
     const base = is(left, 'unknown') ? left : right;
     const literal = base === left ? right : left;
@@ -29,12 +36,14 @@ function binary(op: string, left: Value, right: Value): Value {
   switch (op) {
     case '+': return typeof left === 'string' || typeof right === 'string'
       ? String(left) + String(right) : Number(left) + Number(right);
-    case '<': return left < right;
-    case '>': return left > right;
-    case '<=': return left <= right;
-    case '>=': return left >= right;
     default: return unknown();
   }
+}
+
+// A constant guard can select a concrete prop or tag. It cannot excuse
+// an explicit JSX alternative in the component's output.
+function alternative(selected: Value, other: Value): Value {
+  return is(other, 'element') || is(other, 'list') || is(other, 'choice') ? choose(unknown(), selected, other) : selected;
 }
 
 export class Interpreter {
@@ -52,11 +61,11 @@ export class Interpreter {
     this.remaining = 30_000;
   }
 
-  invoke(fn: Closure, args: Value[]): Value {
+  invoke(fn: Closure, args: Value[], structural = false): Value {
     if (this.calls.has(fn.node) || this.calls.size >= 32 || --this.remaining < 0 || fn.node.generator) return unknown();
     this.calls.add(fn.node);
     try {
-      const local = parameters(fn.node, args, fn.scope, this.evaluate);
+      const local = parameters(fn.node, args, fn.scope, this.evaluate, structural);
       const body = fn.node.body;
       return body.type === 'BlockStatement'
         ? evaluateBlock(body.body, local, this.evaluate).value
@@ -72,10 +81,10 @@ export class Interpreter {
     if (is(obj, 'unknown')) return symbolFor(obj, 'key:' + key);
     if (is(obj, 'object')) return field(obj, key);
     if (is(obj, 'list')) {
-      if (key === 'length') return obj.length ?? obj.items.length;
+      if (key === 'length') return obj.variableSize ? obj.symbolicLength ??= unknown() : obj.items.length;
       if (/^[0-9]+$/.test(key)) {
         const index = Number(key);
-        if (obj.length && index >= obj.items.length) return unknown();
+        if (obj.variableSize && index >= obj.items.length) return unknown();
         return guardedItem(obj, index, obj.items[index]);
       }
     }
@@ -95,7 +104,7 @@ export class Interpreter {
       const base = this.evaluate(callee.object, scope);
       const key = keyOf(callee.property)!;
       if (['map', 'flatMap', 'filter', 'slice'].includes(key)) {
-        return arrayCall(base, key, argumentsOf(), (fn, args) => this.invoke(fn, args), () => --this.remaining > 0);
+        return arrayCall(base, key, argumentsOf(), (fn, args) => this.invoke(fn, args, true), () => --this.remaining > 0);
       }
       fn = this.member(base, key);
     } else fn = this.evaluate(callee, scope);
@@ -183,7 +192,7 @@ export class Interpreter {
           if (item?.type === 'SpreadElement') {
             const spread = read(item.argument);
             if (!is(spread, 'list')) return unknown();
-            if (spread.length) result.length = unknown();
+            if (spread.variableSize) result.variableSize = true;
             for (const [i, value] of spread.items.entries()) {
               const guards = spread.conditions?.[i];
               if (guards) (result.conditions ??= [])[result.items.length] = guards;
@@ -225,30 +234,48 @@ export class Interpreter {
           return typeof number === 'number' ? -number : unknown();
         }
         if (node.operator !== '!') return unknown();
-        const v = truth(read(node.argument));
+        const v = truth(guardValue(node.argument, scope, this.evaluate));
         return typeof v === 'boolean' ? !v : inverse(v);
       }
-      case 'BinaryExpression': return binary(node.operator, read(node.left), read(node.right));
+      case 'BinaryExpression': {
+        // A length rendered as text is numeric. As a predicate it identifies
+        // a branch, even for a literal list containing a known number of rows.
+        const left = node.left;
+        if (node.operator !== '+' && left.type === 'MemberExpression' && !left.computed &&
+            keyOf(left.property) === 'length' && left.object.type === 'Identifier') {
+          const source = scope.get(left.object.name);
+          if (is(source, 'list')) return binary(node.operator, source.symbolicLength ??= unknown(), read(node.right));
+        }
+        return binary(node.operator, read(left), read(node.right));
+      }
       case 'ConditionalExpression': {
-        const test = truth(read(node.test));
-        if (typeof test === 'boolean') return read(test ? node.consequent : node.alternate);
+        const test = truth(guardValue(node.test, scope, this.evaluate));
+        if (typeof test === 'boolean') {
+          const value = read(test ? node.consequent : node.alternate);
+          if (!scope.structural) return value;
+          return alternative(value, read(test ? node.alternate : node.consequent));
+        }
         return choose(test, read(node.consequent), read(node.alternate));
       }
       case 'LogicalExpression': {
         const right = lazy(() => read(node.right));
+        const first = node.operator === '??' ? read(node.left) : guardValue(node.left, scope, this.evaluate);
+        // A resolved branch of a choice or a concrete component call already
+        // has a structural constraint. Do not reconnect its excluded child.
+        const fallback = (left: Value) => is(first, 'choice') || !scope.structural ? left : alternative(left, right());
         const combine = (left: Value): Value => {
           if (--this.remaining < 0) return unknown();
           if (is(left, 'choice')) return choose(left.test, combine(left.yes), combine(left.no));
           if (node.operator === '??') {
             if (is(left, 'unknown')) return choose(symbolFor(left, 'nullish'), right(), left);
-            return left ?? right();
+            return left == null ? right() : fallback(left);
           }
           const and = node.operator === '&&';
           const test = truth(left);
-          if (typeof test === 'boolean') return test === and ? right() : left;
+          if (typeof test === 'boolean') return test === and ? right() : fallback(left);
           return and ? choose(test, right(), null) : choose(test, left, right());
         };
-        return combine(read(node.left));
+        return combine(first);
       }
       case 'TemplateLiteral': {
         let result = node.quasis[0]?.value.cooked ?? '';

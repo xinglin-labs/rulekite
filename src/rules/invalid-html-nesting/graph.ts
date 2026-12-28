@@ -44,14 +44,16 @@ function valueImports(program: Program, text: string) {
     for (const key in node) if (key !== 'loc' && key !== 'extra') visit(node[key]);
   }
 
-  if (/\b(?:import|require)\s*[(\/]/.test(text)) visit(program);
+  if (/\b(?:import|require)\s*[()\/]/.test(text)) visit(program);
   return [...values];
 }
 
 // Only skip parsing when no candidate could point at a changed module. Comments,
 // types and strings can add candidates, but the AST must confirm every edge.
 function possibleImports(text: string): string[] | undefined {
-  if (/\b(?:import|require)\s*\(\s*\(/.test(text)) return; // Parenthesized argument.
+  // Parentheses may wrap the loader itself or its argument. Let the AST
+  // handle these forms even if there are other, unrelated imports.
+  if (/\b(?:import|require)\s*(?:\)|\(\s*\()/.test(text)) return;
   const result = [];
   // A static "from" must be followed by a string. In particular,
   // Array.from(...) is not a reason to parse an unrelated module.

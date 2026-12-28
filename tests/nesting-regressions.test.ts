@@ -68,6 +68,43 @@ describe('conditional host attributes', () => {
     return checkNesting(new Map([['file.tsx', source]]), new Map(), new Set(['file.tsx'])).findings;
   }
 
+  it.each([
+    ['div', 'id'], ['div', 'tabIndex'], ['Host', 'id'], ['Spread', 'id'],
+  ])('keeps siblings inspectable after irrelevant %s.%s branches', (tag, key) => {
+    const open = Array.from({ length: 13 }, (_, i) => `<${tag} ${key}={flags.f${i} ? 1 : 2}>`).join('');
+    const close = `</${tag}>`.repeat(13);
+    const result = inspect(`
+      const Host = 'div';
+      const Spread = props => <div {...props}/>;
+      export default <>${open}<span/>${close}<p><div/></p></>;
+    `);
+    expect(result.map(issue => issue.message)).toEqual([expect.stringContaining('<div> inside <p>')]);
+  });
+
+  it('correlates label targets with control IDs, including conditional tags', () => {
+    const label = 'const T = ok ? "input" : "span"; <label htmlFor={ok ? "a" : "b"}>';
+    expect(inspect(label + '<T id={ok ? "a" : "other"}/></label>')).toEqual([]);
+    expect(inspect(label + '<T id={ok ? "other" : "b"}/></label>')).toHaveLength(1);
+    expect(inspect('<label htmlFor="a"><input id={ok ? "a" : "b"}/></label>')).toHaveLength(1);
+  });
+
+  it('keeps a conditional tabIndex on any tag inside a button', () => {
+    expect(inspect('<button><span tabIndex={ok ? -1 : undefined}/></button>')).toHaveLength(1);
+  });
+
+  it('applies forwarded conditional props at the host selected by a slot', () => {
+    const slot = 'import {Slot} from "@radix-ui/react-slot"; const T = ok ? "div" : "button"; ';
+    expect(inspect(slot + '<T><Slot href={ok ? "/" : null}><a/></Slot></T>')).toEqual([]);
+    expect(inspect(slot + '<T><Slot href={ok ? null : "/"}><a/></Slot></T>')).toHaveLength(1);
+  });
+
+  it('resolves library flags before filtering host attributes', () => {
+    const trigger = 'import {Trigger} from "@radix-ui/react-dialog"; ';
+    expect(inspect(trigger + '<Trigger asChild={ok ? true : false}><button/></Trigger>')).toHaveLength(1);
+    const link = 'import Link from "next/link"; ';
+    expect(inspect(link + '<Link legacyBehavior={ok ? true : false}><a/></Link>')).toHaveLength(1);
+  });
+
   it('reports once when both alternatives are links', () => {
     expect(inspect('<button><a href={ok ? "/one" : "/two"}/></button>')).toHaveLength(1);
   });

@@ -1,4 +1,5 @@
 import type * as t from '@babel/types';
+import { usesHostAttribute } from './content.js';
 import type { Evaluate } from './bindings.js';
 import { list, merge, props, site, unknown, type Props, type Scope, type Value } from './values.js';
 
@@ -16,20 +17,14 @@ function text(raw: string) {
   return parts.join(' ');
 }
 
-// Native host styling and event handlers cannot affect nesting. Component
-// props remain unrestricted because a wrapper can render any one of them.
-export const hostProps = new Set([
-  'children', 'controls', 'datetime', 'for', 'href', 'htmlfor', 'id', 'label',
-  'multiple', 'size', 'span', 'src', 'tabindex', 'type', 'usemap', 'value',
-]);
-
 function attributes(node: t.JSXOpeningElement, scope: Scope, evaluate: Evaluate): Props {
-  const native = node.name.type === 'JSXIdentifier' && /^[a-z]/.test(node.name.name);
+  // A component can render any of its props. Filter only known native tags.
+  const tag = node.name.type === 'JSXIdentifier' && /^[a-z]/.test(node.name.name) ? node.name.name : undefined;
   const result = props();
   for (const attr of node.attributes) {
     if (attr.type === 'JSXSpreadAttribute') merge(result, evaluate(attr.argument, scope));
     else if (attr.name.type === 'JSXIdentifier') {
-      if (native && !hostProps.has(attr.name.name.toLowerCase())) continue;
+      if (tag && attr.name.name !== 'children' && !usesHostAttribute(tag, attr.name.name)) continue;
       result.fields.set(attr.name.name, attr.value ? evaluate(attr.value, scope) : true);
     }
   }

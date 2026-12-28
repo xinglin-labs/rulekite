@@ -1,16 +1,17 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { assertConfigName, configPathspec } from './init/config.js';
 
-interface Entry {
+export interface Entry {
   path: string;
   oid: string;
 }
 
-function git(args: string[], input?: string): Buffer {
+function git(args: string[], input?: string, maxBuffer = 128 * 1024 * 1024): Buffer {
   try {
     return execFileSync('git', args, {
       input,
       stdio: ['pipe', 'pipe', 'pipe'],
-      maxBuffer: 128 * 1024 * 1024,
+      maxBuffer,
       env: { ...process.env, LC_ALL: 'C', GIT_NO_REPLACE_OBJECTS: '1' },
     });
   } catch (error) {
@@ -22,12 +23,14 @@ function git(args: string[], input?: string): Buffer {
 export function stagedSettings(omitted: ReadonlySet<string>) {
   const raw = git([
     'ls-files', '--stage', '--full-name', '-z', '--',
-    ':(top,literal)package.json', ':(top,literal)rulekite.jsonc',
+    ':(top,literal)package.json', configPathspec,
   ]).toString();
   const entries: Entry[] = [];
   for (const record of raw.split('\0')) {
     if (!record) continue;
-    if (omitted.has(record.slice(record.indexOf('\t') + 1))) continue;
+    const name = record.slice(record.indexOf('\t') + 1);
+    if (omitted.has(name)) continue;
+    assertConfigName(name);
     const match = /^100(?:644|755) ([a-f0-9]+) 0\t(package\.json|rulekite\.jsonc)$/.exec(record);
     if (!match) throw new Error('Expected regular, resolved package.json and rulekite.jsonc files in the Git index.');
     entries.push({ oid: match[1]!, path: match[2]! });
@@ -92,26 +95,68 @@ export function headDirectories(): Set<string> {
   return new Set(paths.toString('utf8').split('\0').filter(Boolean));
 }
 
-export function* readBlobs(entries: Entry[], batchSize = 64) {
+// Bound batches by uncompressed bytes, including the protocol header per object.
+// An individual oversized object is read on its own with its measured size.
+function* batches(entries: readonly Entry[]) {
+  const ids = [...new Set(entries.map(entry => entry.oid))];
+  const metadata = git(['cat-file', '--batch-check=%(objectsize)'], ids.join('\n') + '\n');
+  const sizes = metadata.toString('ascii').trimEnd().split('\n');
+  let bytes = 0;
+  let batch = new Set<string>();
+  let start = 0;
+  const byId = new Map(ids.map((id, i) => [id, Number(sizes[i])] as const));
+  for (const [index, entry] of entries.entries()) {
+    if (batch.has(entry.oid)) continue;
+    const size = byId.get(entry.oid);
+    if (size === undefined || !Number.isSafeInteger(size) || size < 0) {
+      throw new Error('Cannot size Git blob for ' + JSON.stringify(entry.path));
+    }
+    const cost = size + entry.oid.length + 32;
+    if (batch.size && bytes + cost > 8 * 1024 * 1024) {
+      yield { batch, bytes, start, end: index };
+      batch = new Set();
+      bytes = 0;
+      start = index;
+    }
+    bytes += cost;
+    batch.add(entry.oid);
+  }
+  yield { batch, bytes, start, end: entries.length };
+}
+
+export function* readBlobs(entries: readonly Entry[]) {
+  if (!entries.length) return;
   // Use object IDs so paths with spaces, colons or newlines stay out of the protocol.
-  for (let start = 0; start < entries.length; start += batchSize) {
-    const batch = entries.slice(start, start + batchSize);
-    const input = batch.map(entry => entry.oid).join('\n') + '\n';
-    const data = git(['cat-file', '--batch'], input);
+  for (const { batch, bytes, start, end } of batches(entries)) {
+    const data = git(['cat-file', '--batch'], [...batch].join('\n') + '\n', bytes);
+    const sources = new Map<string, Buffer>();
     let offset = 0;
-    for (const entry of batch) {
-      const end = data.indexOf(10, offset);
-      const [oid, type, length] = data.toString('ascii', offset, end).split(' ');
+    for (const expected of batch) {
+      const newline = data.indexOf(10, offset);
+      const [oid, type, length] = data.toString('ascii', offset, newline).split(' ');
       const size = Number(length);
-      const next = end + 1 + size;
-      if (end < 0 || oid !== entry.oid || type !== 'blob' ||
+      const next = newline + 1 + size;
+      if (newline < 0 || oid !== expected || type !== 'blob' ||
           !Number.isSafeInteger(size) || size < 0 || data[next] !== 10) {
-        throw new Error('Cannot read staged blob for ' + JSON.stringify(entry.path));
+        throw new Error('Cannot read Git blob ' + expected);
       }
-      yield { path: entry.path, source: data.subarray(end + 1, next) };
+      sources.set(oid, data.subarray(newline + 1, next));
       offset = next + 1;
     }
+    for (let index = start; index < end; index++) {
+      const { path, oid } = entries[index]!;
+      yield { path, source: sources.get(oid)! };
+    }
   }
+}
+
+// An inconclusive prefilter must fall back to inspecting the actual blobs.
+export function indexMayContain(literals: string[], patterns: string[]) {
+  const result = spawnSync('git', [
+    'grep', '--cached', '--quiet', '--no-textconv', '-a', '-F',
+    ...literals.flatMap(literal => ['-e', literal]), '--', ...patterns,
+  ], { stdio: 'ignore', env: { ...process.env, LC_ALL: 'C', GIT_NO_REPLACE_OBJECTS: '1' } });
+  return result.status !== 1;
 }
 
 export function* indexedFiles(omitted: ReadonlySet<string>): Iterable<Entry> {
@@ -122,9 +167,4 @@ export function* indexedFiles(omitted: ReadonlySet<string>): Iterable<Entry> {
     const path = entry.slice(header[0].length);
     if (!omitted.has(path)) yield { path, oid: header[1]! };
   }
-}
-
-// Include unchanged and excluded targets. Only their indexed names are needed.
-export function* indexedPaths(omitted: ReadonlySet<string>): Iterable<string> {
-  for (const { path } of indexedFiles(omitted)) yield path;
 }

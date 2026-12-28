@@ -1,5 +1,5 @@
 import type * as t from '@babel/types';
-import { declare, type Evaluate } from './bindings.js';
+import { initializeModule, type Evaluate } from './bindings.js';
 import type { ModuleGraph } from './graph.js';
 import { keyOf, lazy, Scope, unknown, type Read, type Value } from './values.js';
 
@@ -10,13 +10,20 @@ interface Module {
   stars: string[];
 }
 
+export function isElementFactory(source: string, name: string): boolean {
+  return (source === 'react' && name === 'createElement') ||
+    (/^react\/jsx(?:-dev)?-runtime$/.test(source) && ['jsx', 'jsxs', 'jsxDEV'].includes(name));
+}
+
 export class Modules {
   private readonly loaded = new Map<string, Module>();
   constructor(private readonly graph: ModuleGraph, private readonly evaluate: Evaluate) {}
 
   imported(from: string, source: string, name: string): Value {
-    const file = this.graph.resolve(from, source);
-    if (!file) return { kind: 'library', source, name };
+    const target = this.graph.resolve(from, source);
+    if (target.kind === 'ambiguous') return unknown();
+    if (target.kind === 'unresolved') return { kind: 'library', source, name };
+    const file = target.path;
     if (!name) return { kind: 'namespace', file };
     return this.exported(file, name);
   }
@@ -31,9 +38,12 @@ export class Modules {
     if (name === 'default') return unknown();
     let match: Value;
     for (const source of module.stars) {
-      const path = this.graph.resolve(file, source);
-      if (!path) continue;
-      const candidate = this.exported(path, name, visited, depth + 1);
+      const target = this.graph.resolve(file, source);
+      if (target.kind === 'ambiguous') return unknown();
+      let candidate: Value;
+      if (target.kind === 'local') candidate = this.exported(target.path, name, visited, depth + 1);
+      else if (isElementFactory(source, name)) candidate = { kind: 'library', source, name };
+      else continue;
       if (typeof candidate === 'object' && candidate?.kind === 'unknown') continue;
       if (match !== undefined && candidate !== match) return unknown();
       match = candidate;
@@ -52,7 +62,6 @@ export class Modules {
     const local = (name: string) => module.exports.set(name, () => scope.get(name));
     const from = (source: string, name: string) => lazy(() => this.imported(file, source, name));
     for (const node of program.body) {
-      declare(node, scope, this.evaluate);
       switch (node.type) {
         case 'ImportDeclaration':
           if (node.importKind === 'type') break;
@@ -64,7 +73,7 @@ export class Modules {
           }
           break;
         case 'ExportDefaultDeclaration':
-          module.exports.set('default', lazy(() => this.evaluate(node.declaration, scope)));
+          local('default');
           break;
         case 'ExportAllDeclaration':
           if (node.exportKind !== 'type') module.stars.push(node.source.value);
@@ -88,6 +97,7 @@ export class Modules {
           break;
       }
     }
+    initializeModule(program.body, scope, this.evaluate);
     return module;
   }
 

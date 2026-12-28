@@ -1,9 +1,9 @@
 import { assertNoLegacyConfig, isGenerated, readConfig, type Level } from '../config.js';
-import { headDirectories, indexedPaths, readBlobs, stagedChanges, stagedSettings } from '../git.js';
+import { headDirectories, indexedFiles, readBlobs, type Entry, stagedChanges, stagedSettings } from '../git.js';
 import { report } from '../reporter.js';
 import { assetPathCase } from './asset-path-case/index.js';
 import { importPathCase } from './import-path-case/index.js';
-import { invalidHtmlNesting } from './invalid-html-nesting/index.js';
+import { invalidHtmlNesting, StagedScripts } from './invalid-html-nesting/index.js';
 import { lowercaseDirectories } from './lowercase-directories.js';
 import { maxFileLines } from './max-file-lines.js';
 import { createPathContext } from './path-case/references.js';
@@ -42,9 +42,11 @@ function exclusionsFor(config: Config, rule: { exclude: string[] }) {
   return [...config.files.exclude, ...rule.exclude];
 }
 
-export function enabledFileRules(config: Config, readPaths: () => Iterable<string>): FileRule[] {
+export function enabledFileRules(
+  config: Config, readPaths: () => Iterable<string>, scripts?: StagedScripts,
+): FileRule[] {
   const active: FileRule[] = [];
-  const context = createPathContext(readPaths);
+  const context = createPathContext(readPaths, scripts?.parsed);
   const imports = config.rules['import-path-case'];
   const lines = config.rules['max-file-lines'];
   const assets = config.rules['asset-path-case'];
@@ -93,16 +95,25 @@ export function checkStaged(): number {
   const { manifest, config } = stagedSettings(omitted);
   if (manifest !== undefined) assertNoLegacyConfig(manifest);
   const settings = readConfig(config);
-  const rules = enabledFileRules(settings, () => indexedPaths(omitted));
   const directories = settings.rules['lowercase-directories'];
   const nesting = settings.rules['invalid-html-nesting'];
+  let index: Entry[] | undefined;
+  const files = () => index ??= [...indexedFiles(omitted)];
+  const scripts = nesting.level === 'off' ? undefined : new StagedScripts(exclusionsFor(settings, nesting));
+  const rules = enabledFileRules(settings, () => files().map(entry => entry.path), scripts);
   if (!rules.length && directories.level === 'off' && nesting.level === 'off') return report({ checked: 0, violations: [] });
 
   // Directory checks use the staged paths, including files no content rule reads.
   const entries = staged.filter(entry => rules.some(rule => rule.matches(entry.path)));
-  const result = runRules(readBlobs(entries), rules);
-  if (nesting.level !== 'off') {
-    const html = invalidHtmlNesting(changes, nesting.level, exclusionsFor(settings, nesting));
+  function* inputs() {
+    for (const file of readBlobs(entries)) {
+      scripts?.capture(file);
+      yield file;
+    }
+  }
+  const result = runRules(inputs(), rules);
+  if (scripts && nesting.level !== 'off') {
+    const html = invalidHtmlNesting(changes, nesting.level, scripts, files);
     if (html) {
       for (const path of html.checked) if (!rules.some(rule => rule.matches(path))) result.checked++;
       if (html.rule.findings.length) result.violations.push(html.rule);

@@ -52,6 +52,23 @@ describe('static script asset references', () => {
     ]);
   });
 
+  it('checks complete URLs returned by logical branches and destructuring defaults', () => {
+    const source = [
+      "const image = <img src={ok && '/avatar.svg' || '/fallback.svg'} />;",
+      "function Icon({ src = '/icon.svg' }) { return <img src={src} /> }",
+      "const Avatar = ({ nested: { path = '/nested.svg' } }) => <img src={path}/>;",
+      "const [first = '/first.png'] = images;",
+      "({ link = '/assigned.png' } = props);",
+      "const test = '/test.svg' && suffix;",
+      "const dynamic = (ok && '/prefix.svg') + suffix;",
+      "const partial = (src = '/partial.svg' + suffix) => src;",
+      "const text = format(ok && '/argument.svg');",
+    ].join('\n');
+    expect(scriptReferences('avatar.tsx', source).map(item => item.value)).toEqual([
+      '/avatar.svg', '/fallback.svg', '/icon.svg', '/nested.svg', '/first.png', '/assigned.png',
+    ]);
+  });
+
   it('checks runtime constants in TypeScript namespaces and skips ambient declarations and types', () => {
     const source = [
       'namespace Branding {',

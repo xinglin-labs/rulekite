@@ -57,6 +57,39 @@ describe('doctor', () => {
     expect(read('package.json')).toBe(JSON.stringify(local));
   });
 
+  it('rejects a misspelled working copy without applying it to staged checks', () => {
+    const name = 'RuleKite.jsonc';
+    const source = '{"rules":{"max-file-lines":{"options":{"max":1}}}}';
+    write(name, source);
+    const output = expect.stringMatching(/RuleKite\.jsonc.*exactly rulekite\.jsonc/);
+    expect(run(['init'])).toMatchObject({ status: 2, output });
+    expect(run(['doctor', '--fix'])).toMatchObject({ status: 1, output });
+    expect(existsSync(path(hook))).toBe(false);
+    expect(read(name)).toBe(source);
+    expect(run(['check', '--staged']).status).toBe(0);
+    git('add', '-N', name);
+    expect(run(['check', '--staged']).status).toBe(0);
+  });
+
+  it('checks the exact Git spelling even if the working copy has been corrected', () => {
+    git('config', 'core.ignorecase', 'false');
+    write('rulekite.jsonc', '{"rules":{"max-file-lines":{"options":{"max":1}}}}');
+    write('index.ts', 'const a = 1;\nconst b = 2;\n');
+    git('add', 'index.ts');
+    const oid = git('hash-object', '-w', 'rulekite.jsonc').toString().trim();
+    git('update-index', '--add', '--cacheinfo', '100644,' + oid + ',RULEKITE.JSONC');
+    const output = expect.stringMatching(/RULEKITE\.JSONC.*exactly rulekite\.jsonc/);
+    expect(run(['init', '--dry-run'])).toMatchObject({ status: 2, output });
+    expect(run(['doctor', '--fix'])).toMatchObject({ status: 1, output });
+    expect(run(['check', '--staged'])).toMatchObject({ status: 2, output });
+    git('update-index', '--add', '--cacheinfo', '100644,' + oid + ',rulekite.jsonc');
+    expect(run(['check', '--staged'])).toMatchObject({ status: 2, output });
+    git('update-index', '--force-remove', 'RULEKITE.JSONC');
+    expect(run(['check', '--staged'])).toMatchObject({
+      status: 1, output: expect.stringContaining('max-file-lines'),
+    });
+  });
+
   it('checks the working copy of rulekite.jsonc even when a different config is staged', () => {
     write('rulekite.jsonc', '{}');
     git('add', 'rulekite.jsonc');

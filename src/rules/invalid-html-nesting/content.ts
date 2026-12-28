@@ -8,6 +8,7 @@ export interface ElementInfo {
 
 interface Violation {
   ancestor: number;
+  kind: string;
   reason: string;
   fix: string;
 }
@@ -100,48 +101,48 @@ function descendant(
   const outer = ancestors[index]!;
   const tag = outer.tag;
   const inner = child.tag;
-  const issue = (reason: string, fix: string) => ({ ancestor: index, reason, fix });
+  const issue = (kind: string, reason: string, fix: string) => ({ ancestor: index, kind, reason, fix });
   if (tag === inner && noSelf.has(tag)) {
-    return issue(`A <${tag}> element cannot contain another <${tag}>.`, 'Separate them into siblings.');
+    return issue('self', `A <${tag}> element cannot contain another <${tag}>.`, 'Separate them into siblings.');
   }
 
   if (tag === 'button' || tag === 'a' || tag === 'option' ||
       (tag === 'legend' && ancestors[index - 1]?.tag === 'optgroup')) {
     if (isInteractive(child)) {
-      return issue('Interactive descendants are not allowed here.', 'Move the control outside or use one control.');
+      return issue('interactive', 'Interactive descendants are not allowed here.', 'Move the control outside or use one control.');
     }
     if (present(child, 'tabindex')) {
-      return issue('Descendants cannot specify tabIndex, even -1.', 'Remove tabIndex or move the focus target outside.');
+      return issue('tabindex', 'Descendants cannot specify tabIndex, even -1.', 'Remove tabIndex or move the focus target outside.');
     }
   }
   if (tag === 'option' && (inner === 'datalist' || inner === 'object')) {
-    return issue('Options cannot contain this element.', 'Use a text label for the option.');
+    return issue('option-descendant', 'Options cannot contain this element.', 'Use a text label for the option.');
   }
   if (tag === 'canvas' && disallowedInCanvas(child)) {
-    return issue('This control is not allowed in canvas fallback content.', 'Move the control outside the canvas.');
+    return issue('canvas-interactive', 'This control is not allowed in canvas fallback content.', 'Move the control outside the canvas.');
   }
   if (tag === 'label' && (labelable.has(inner) || (inner === 'input' && isInteractive(child)))) {
     const target = attribute(outer, Object.hasOwn(outer.attrs, 'htmlfor') ? 'htmlfor' : 'for');
     const id = attribute(child, 'id');
     if (typeof target === 'string' && id !== undefined && (id === null || String(id) !== target)) {
-      return issue('The label targets a different control.', 'Match htmlFor to the nested control id or move it outside.');
+      return issue('label-target', 'The label targets a different control.', 'Match htmlFor to the nested control id or move it outside.');
     }
   }
   if ((tag === 'header' || tag === 'footer') && (inner === 'header' || inner === 'footer')) {
-    return issue('Headers and footers cannot contain headers or footers.', 'Use a <div> for the inner group.');
+    return issue('nested-header', 'Headers and footers cannot contain headers or footers.', 'Use a <div> for the inner group.');
   }
   if ((tag === 'address' || tag === 'dt' || tag === 'th') &&
       (sections.has(inner) || headings.has(inner) || (tag === 'address' && inner === 'address'))) {
-    return issue(`This element is forbidden inside <${tag}>.`, 'Move the section or heading outside.');
+    return issue('section', `This element is forbidden inside <${tag}>.`, 'Move the section or heading outside.');
   }
   if (tag === 'caption' && inner === 'table') {
-    return issue('A table caption cannot contain a table.', 'Move the nested table outside the caption.');
+    return issue('caption-table', 'A table caption cannot contain a table.', 'Move the nested table outside the caption.');
   }
   if (media.has(tag) && media.has(inner)) {
-    return issue('Media elements cannot contain other media elements.', 'Use sibling players or <source> elements.');
+    return issue('media', 'Media elements cannot contain other media elements.', 'Use sibling players or <source> elements.');
   }
   if (inner === 'main' && !['html', 'body', 'form', 'div'].includes(tag) && !tag.includes('-')) {
-    return issue('The main landmark has a restricted ancestor chain.', 'Place <main> directly under <body> or a top-level <div>.');
+    return issue('main-ancestor', 'The main landmark has a restricted ancestor chain.', 'Place <main> directly under <body> or a top-level <div>.');
   }
 }
 
@@ -152,47 +153,47 @@ function structural(
   const tag = parent.tag;
   const outer = ancestors[index - 1]?.tag;
   const inner = child.tag;
-  const issue = (reason: string, fix: string) => ({ ancestor: index, reason, fix });
+  const issue = (kind: string, reason: string, fix: string) => ({ ancestor: index, kind, reason, fix });
 
   // Inter-element ASCII whitespace is ignored when checking the HTML content model.
   if (inner === '#space') return;
   if (tableStructure.has(tag) && inner === '#text') {
-    return issue('Text here can change the parsed table tree.', 'Remove the text or put it inside a table cell.');
+    return issue('table-text', 'Text here can change the parsed table tree.', 'Remove the text or put it inside a table cell.');
   }
   if (tag === 'table' && (inner === 'tr' || inner === 'col')) {
     const group = inner === 'tr' ? 'tbody' : 'colgroup';
-    return issue(`HTML parsing inserts an implicit <${group}>.`, `Wrap <${inner}> in an explicit <${group}>.`);
+    return issue('implied-group', `HTML parsing inserts an implicit <${group}>.`, `Wrap <${inner}> in an explicit <${group}>.`);
   }
 
   if (tag === 'time' && attribute(parent, 'datetime') === null && inner !== '#text') {
-    return issue('A time element without dateTime requires plain text.', 'Set dateTime or remove the child markup.');
+    return issue('time-content', 'A time element without dateTime requires plain text.', 'Set dateTime or remove the child markup.');
   }
   if (tag === 'noscript' && outer === 'head' && !['link', 'meta', 'style'].includes(inner)) {
-    return issue('A head fallback only accepts link, meta, or style.', 'Move other fallback content to the body.');
+    return issue('head-fallback', 'A head fallback only accepts link, meta, or style.', 'Move other fallback content to the body.');
   }
   if (tag === 'div' && outer === 'dl') {
     if (!['dt', 'dd', 'script', 'template'].includes(inner)) {
-      return issue('A group in a description list must contain terms and descriptions.', 'Use <dt> and <dd>.');
+      return issue('description-group', 'A group in a description list must contain terms and descriptions.', 'Use <dt> and <dd>.');
     }
     return;
   }
   if ((inner === 'dd' || inner === 'dt') && tag !== 'dl' && !(tag === 'div' && index === 0)) {
-    return issue('A description list item requires a <dl>.', 'Put it in a <dl> directly or in a <div> group within it.');
+    return issue('description-item', 'A description list item requires a <dl>.', 'Put it in a <dl> directly or in a <div> group within it.');
   }
   if (tag === 'colgroup' && present(parent, 'span') && inner === 'col') {
-    return issue('A column group with span cannot contain columns.', 'Remove span or the child columns.');
+    return issue('column-span', 'A column group with span cannot contain columns.', 'Remove span or the child columns.');
   }
   if (media.has(tag) && inner === 'source' && present(parent, 'src')) {
-    return issue('A player with src cannot contain <source>.', 'Remove src from the player or remove the nested source.');
+    return issue('media-source', 'A player with src cannot contain <source>.', 'Remove src from the player or remove the nested source.');
   }
-  if (inner === 'html') return issue('Only the document root can be <html>.', 'Remove the nested document shell.');
+  if (inner === 'html') return issue('nested-html', 'Only the document root can be <html>.', 'Remove the nested document shell.');
   const parents = requiredParents.get(inner);
   if (parents && !parents.has(tag)) {
-    return issue(`<${inner}> requires a different parent.`, 'Put it directly inside ' + tags(parents) + '.');
+    return issue('required-parent', `<${inner}> requires a different parent.`, 'Put it directly inside ' + tags(parents) + '.');
   }
   const children = allowedChildren.get(tag);
   if (children && !children.has(inner)) {
-    return issue(`<${tag}> has a restricted child model.`, 'Use ' + tags(children) + ' here.');
+    return issue('restricted-child', `<${tag}> has a restricted child model.`, 'Use ' + tags(children) + ' here.');
   }
 }
 
@@ -206,7 +207,7 @@ function selectContent(
   const parent = ancestors[index]!;
   const tag = parent.tag;
   const inner = child.tag;
-  const issue = (reason: string, fix: string) => ({ ancestor: index, reason, fix });
+  const issue = (kind: string, reason: string, fix: string) => ({ ancestor: index, kind, reason, fix });
 
   // In a customizable select, a div can group options without changing their content model.
   let group = index;
@@ -215,33 +216,33 @@ function selectContent(
   if (groupTag === 'select' || groupTag === 'optgroup') {
     if (inner === 'button' && tag === 'select') {
       if (!!attribute(parent, 'multiple') || Number(attribute(parent, 'size')) > 1) {
-        return issue('Only a drop-down select may contain a button.', 'Remove the button from this list box.');
+        return issue('select-button', 'Only a drop-down select may contain a button.', 'Remove the button from this list box.');
       }
     } else if ((inner === 'legend' && tag !== 'optgroup') || inner === 'button' ||
         (!allowedChildren.get(groupTag)!.has(inner) && inner !== '#space')) {
-      return issue('Select groups must contain option content.', 'Use <option> for each choice.');
+      return issue('select-group', 'Select groups must contain option content.', 'Use <option> for each choice.');
     }
   } else if ((inner === 'optgroup' || (inner === 'option' && tag !== 'datalist')) && group >= 0) {
-    return issue('This choice has no valid parent.', 'Put choices in a <select> or an <option> in a <datalist>.');
+    return issue('choice-parent', 'This choice has no valid parent.', 'Put choices in a <select> or an <option> in a <datalist>.');
   }
   if (inner === 'selectedcontent') {
     const button = ancestors.findLastIndex(a => a.tag === 'button');
     if (button > 0 && ancestors[button - 1]?.tag !== 'select') {
-      return issue('The button is not a child of a select.', 'Place selectedcontent in the select trigger button.');
+      return issue('selected-content', 'The button is not a child of a select.', 'Place selectedcontent in the select trigger button.');
     }
   }
   if (tag === 'option') {
     if (present(parent, 'label') && present(parent, 'value') && inner !== '#space') {
-      return issue('An option with both label and value must be empty.', 'Remove its children or its label attribute.');
+      return issue('option-empty', 'An option with both label and value must be empty.', 'Remove its children or its label attribute.');
     }
     if (inner !== '#text' && inner !== '#space') {
       if (present(parent, 'label') || ancestors.some(a => a.tag === 'datalist') ||
           (inner !== 'div' && nonPhrasing.has(inner))) {
-        return issue('The option does not allow this child.', 'Use a text label.');
+        return issue('option-child', 'The option does not allow this child.', 'Use a text label.');
       }
       // Earlier Firefox and WebKit parsers can discard markup inside a select option.
       if (ancestors.some(a => a.tag === 'select')) {
-        return issue('Older select parsers can drop option markup during hydration.', 'Use plain text for the option.');
+        return issue('option-hydration', 'Older select parsers can drop option markup during hydration.', 'Use plain text for the option.');
       }
     }
   }
@@ -253,10 +254,10 @@ export function invalidNesting(ancestors: readonly ElementInfo[], child: Element
   if (!parent || parent.tag === 'template') return;
   const tag = child.tag;
   if (empty.has(parent.tag)) {
-    return { ancestor: index, reason: 'This element cannot have children.', fix: 'Move the content outside the element.' };
+    return { ancestor: index, kind: 'void', reason: 'This element cannot have children.', fix: 'Move the content outside the element.' };
   }
   if (textOnly.has(parent.tag) && tag !== '#text' && tag !== '#space') {
-    return { ancestor: index, reason: 'Only text is allowed here.', fix: 'Replace this child with plain text.' };
+    return { ancestor: index, kind: 'text-only', reason: 'Only text is allowed here.', fix: 'Replace this child with plain text.' };
   }
   // React may hoist metadata into head, so a JSX parent is not proof of its final location.
   if (tag === 'title' || tag === 'meta' || tag === 'link') return;
@@ -273,7 +274,7 @@ export function invalidNesting(ancestors: readonly ElementInfo[], child: Element
   if ((enclosing === 'summary' || enclosing === 'legend') && headings.has(tag) && index === container &&
       !(enclosing === 'legend' && ancestors[container - 1]?.tag === 'optgroup')) return;
   return {
-    ancestor: container,
+    ancestor: container, kind: 'phrasing',
     reason: `<${enclosing}> only accepts phrasing content here.`,
     fix: 'Use a <span> for inline content or move the block outside.',
   };

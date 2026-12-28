@@ -16,11 +16,11 @@ describe('staged value dependencies', () => {
       'other.tsx': "import {Item} from './index'; const a = <Item />",
       'unrelated.tsx': leaf,
     });
-    expect(modules.callers(['ui/item.tsx'])).toEqual(new Set([
+    expect(new Set(modules.callers(['ui/item.tsx']))).toEqual(new Set([
       'ui/item.tsx', 'ui/index.ts', 'index.ts', 'page.tsx', 'other.tsx',
     ]));
     expect(modules.isWeb('ui/index.ts')).toBe(false);
-    expect(modules.callers([])).toEqual(new Set());
+    expect(new Set(modules.callers([]))).toEqual(new Set());
   });
 
   it('keeps side effects, mixed imports, nested require, TypeScript aliases and literal import()', () => {
@@ -41,7 +41,7 @@ describe('staged value dependencies', () => {
     ];
     const names = sources.map((_, i) => 'load-' + i + '.ts');
     const modules = graph({ 'item.tsx': leaf, ...Object.fromEntries(names.map((p, i) => [p, sources[i]!])) });
-    expect(modules.callers(['item.tsx'])).toEqual(new Set(['item.tsx', ...names]));
+    expect(new Set(modules.callers(['item.tsx']))).toEqual(new Set(['item.tsx', ...names]));
     for (const file of names) expect(modules.imports(file)).toEqual(['./item']);
   });
 
@@ -72,7 +72,7 @@ describe('staged value dependencies', () => {
       ].join('\n'),
       'unsupported.tsx': "import Item from './item'; const fail = <",
     });
-    expect(modules.callers(['item.tsx'])).toEqual(new Set(['item.tsx']));
+    expect(new Set(modules.callers(['item.tsx']))).toEqual(new Set(['item.tsx']));
     expect(modules.imports('index.ts')).toEqual([]);
     expect(modules.program('unsupported.tsx')).toBeUndefined();
     expect(modules.program('missing.tsx')).toBeUndefined();
@@ -80,6 +80,10 @@ describe('staged value dependencies', () => {
 });
 
 describe('local module resolution', () => {
+  const local = (path: string) => ({ kind: 'local', path });
+  const unresolved = { kind: 'unresolved' };
+  const ambiguous = { kind: 'ambiguous' };
+
   it('handles path segments, explicit runtime files, TS extension substitutions and index directories', () => {
     const modules = graph({
       'index.ts': barrel, 'src/index.ts': barrel, 'src/child.ts': '', 'src/file.tsx': leaf,
@@ -87,19 +91,19 @@ describe('local module resolution', () => {
       'src/ui/thing.types.ts': '', 'src/item.d.ts': '', 'src/foo.ts': '', 'src/foo/index.ts': '',
     });
     const resolve = (s: string) => modules.resolve('src/child.ts', s);
-    expect(resolve('.')).toBe('src/index.ts');
-    expect(resolve('..')).toBe('index.ts');
-    expect(resolve('./file.js')).toBe('src/file.js');
-    expect(resolve('./typed.js')).toBe('src/typed.tsx');
-    expect(resolve('./load.mjs')).toBe('src/load.mts');
-    expect(resolve('./cjs.cjs')).toBe('src/cjs.cts');
-    expect(resolve('./foo')).toBe('src/foo.ts');
-    expect(resolve('./foo/')).toBe('src/foo/index.ts');
-    expect(resolve('./ui/thing.types')).toBe('src/ui/thing.types.ts');
-    expect(resolve('./item')).toBeUndefined();
-    expect(resolve('./FILE.js')).toBeUndefined();
-    expect(resolve('/absolute')).toBeUndefined();
-    expect(resolve('react')).toBeUndefined();
+    expect(resolve('.')).toEqual(local('src/index.ts'));
+    expect(resolve('..')).toEqual(local('index.ts'));
+    expect(resolve('./file.js')).toEqual(local('src/file.js'));
+    expect(resolve('./typed.js')).toEqual(local('src/typed.tsx'));
+    expect(resolve('./load.mjs')).toEqual(local('src/load.mts'));
+    expect(resolve('./cjs.cjs')).toEqual(local('src/cjs.cts'));
+    expect(resolve('./foo')).toEqual(local('src/foo.ts'));
+    expect(resolve('./foo/')).toEqual(local('src/foo/index.ts'));
+    expect(resolve('./ui/thing.types')).toEqual(local('src/ui/thing.types.ts'));
+    expect(resolve('./item')).toEqual(unresolved);
+    expect(resolve('./FILE.js')).toEqual(unresolved);
+    expect(resolve('/absolute')).toEqual(unresolved);
+    expect(resolve('react')).toEqual(unresolved);
   });
 
   it('reads staged JSONC, local extends, baseUrl and path patterns without consulting the checkout', () => {
@@ -113,10 +117,10 @@ describe('local module resolution', () => {
       'src/ui/item.tsx': leaf, 'src/ui/index.ts': barrel, 'src/shared.ts': '',
       'ui.ts': '', 'pkg/package.json': '{"name":"ui","main":"index.ts"}', 'pkg/index.ts': '',
     });
-    expect(modules.resolve('app/page.tsx', '@/ui/item')).toBe('src/ui/item.tsx');
-    expect(modules.resolve('app/page.tsx', 'ui')).toBe('src/ui/index.ts');
-    expect(modules.resolve('app/page.tsx', 'src/shared')).toBe('src/shared.ts');
-    expect(modules.callers(['src/ui/item.tsx'])).toContain('app/page.tsx');
+    expect(modules.resolve('app/page.tsx', '@/ui/item')).toEqual(local('src/ui/item.tsx'));
+    expect(modules.resolve('app/page.tsx', 'ui')).toEqual(local('src/ui/index.ts'));
+    expect(modules.resolve('app/page.tsx', 'src/shared')).toEqual(local('src/shared.ts'));
+    expect(new Set(modules.callers(['src/ui/item.tsx']))).toContain('app/page.tsx');
   });
 
   it('retains multiple reachable paths for discovery but never guesses a component implementation', () => {
@@ -128,9 +132,9 @@ describe('local module resolution', () => {
       'embedded/src/item.tsx': leaf,
       'embedded/page.jsx': "import X from '@/item'; const page = <X/>",
     });
-    expect(modules.callers(['src/item.tsx'])).toContain('embedded/page.jsx');
-    expect(modules.callers(['embedded/src/item.tsx'])).toContain('embedded/page.jsx');
-    expect(modules.resolve('embedded/page.jsx', '@/item')).toBeUndefined();
+    expect(new Set(modules.callers(['src/item.tsx']))).toContain('embedded/page.jsx');
+    expect(new Set(modules.callers(['embedded/src/item.tsx']))).toContain('embedded/page.jsx');
+    expect(modules.resolve('embedded/page.jsx', '@/item')).toEqual(ambiguous);
   });
 
   it('follows workspace names, package exports, subpaths, TS sources and conditional entry points', () => {
@@ -151,13 +155,13 @@ describe('local module resolution', () => {
       'packages/shared/lib/root.ts': '',
       'apps/web/page.tsx': "import { Item } from '@org/ui'; import '@org/ui/mixed'; import 'shared'",
     });
-    expect(modules.resolve('apps/web/page.tsx', '@org/ui')).toBe('packages/ui/src/index.ts');
-    expect(modules.resolve('apps/web/page.tsx', '@org/ui/icons/check')).toBe('packages/ui/src/icons/check.tsx');
-    expect(modules.resolve('apps/web/page.tsx', 'shared')).toBe('packages/shared/lib/root.ts');
-    expect(modules.resolve('apps/web/page.tsx', '@org/ui/mixed')).toBeUndefined();
-    expect(modules.resolve('apps/web/page.tsx', '@org/ui/src/item')).toBeUndefined();
+    expect(modules.resolve('apps/web/page.tsx', '@org/ui')).toEqual(local('packages/ui/src/index.ts'));
+    expect(modules.resolve('apps/web/page.tsx', '@org/ui/icons/check')).toEqual(local('packages/ui/src/icons/check.tsx'));
+    expect(modules.resolve('apps/web/page.tsx', 'shared')).toEqual(local('packages/shared/lib/root.ts'));
+    expect(modules.resolve('apps/web/page.tsx', '@org/ui/mixed')).toEqual(ambiguous);
+    expect(modules.resolve('apps/web/page.tsx', '@org/ui/src/item')).toEqual(unresolved);
     for (const file of ['item.tsx', 'a.ts', 'b.ts']) {
-      expect(modules.callers(['packages/ui/src/' + file])).toContain('apps/web/page.tsx');
+      expect(new Set(modules.callers(['packages/ui/src/' + file]))).toContain('apps/web/page.tsx');
     }
   });
 });
@@ -200,7 +204,7 @@ describe('eligibility and changes across snapshots', () => {
     const after = graph({ ...inputs, 'ui/item.tsx': leaf });
     expect(after.retargeted(before)).toEqual(new Set(['ui/index.ts']));
     expect(before.retargeted(after)).toEqual(new Set(['ui/index.ts']));
-    expect(after.callers(after.retargeted(before))).toEqual(new Set(['ui/index.ts', 'page.tsx']));
+    expect(new Set(after.callers(after.retargeted(before)))).toEqual(new Set(['ui/index.ts', 'page.tsx']));
     const alias = (path: string) => graph({
       'tsconfig.json': JSON.stringify({ compilerOptions: { paths: { 'ui': [path] } } }),
       'a.tsx': leaf, 'b.tsx': leaf, 'page.tsx': "import Item from 'ui'",

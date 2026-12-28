@@ -60,6 +60,15 @@ describe('automatic installation scope', () => {
     expect(existsSync(file(hook))).toBe(false);
   });
 
+  it('warns and skips automatic setup when the tracked config name uses the wrong case', () => {
+    const oid = git('hash-object', '-w', 'rulekite.jsonc').toString().trim();
+    git('update-index', '--add', '--cacheinfo', '100644,' + oid + ',RuleKite.jsonc');
+    expect(run()).toMatchObject({
+      status: 0, output: expect.stringMatching(/skipping automatic setup.*RuleKite\.jsonc.*exactly rulekite\.jsonc/),
+    });
+    expect(existsSync(file(hook))).toBe(false);
+  });
+
   it('requires a direct development dependency', () => {
     write('package.json', JSON.stringify({ devDependencies: { lefthook: '2.3.3' } }));
     expect(run().status).toBe(0);

@@ -77,7 +77,7 @@ export function createResolver(files: ReadonlyMap<string, string>) {
     return stems.get(posix.join(dir, 'index')) ?? [];
   }
 
-  function candidates(from: string, specifier: string): string[] {
+  function resolve(from: string, specifier: string): string[] {
     if (!specifier || /^(?:\/|[a-zA-Z]+:)|[\\\0]/.test(specifier)) return [];
     if (/^\.\.?(?:\/|$)/.test(specifier)) {
       const path = posix.join(posix.dirname(from), specifier);
@@ -118,6 +118,20 @@ export function createResolver(files: ReadonlyMap<string, string>) {
       }
     }
     return [...result];
+  }
+
+  // Imports from the same directory use the same path mappings and package
+  // context. Reuse that resolution during reverse traversal and evaluation.
+  const directories = new Map<string, Map<string, string[]>>();
+  function candidates(from: string, specifier: string): string[] {
+    const dir = posix.dirname(from);
+    let entries = directories.get(dir);
+    if (!entries) directories.set(dir, entries = new Map());
+    const known = entries.get(specifier);
+    if (known) return known;
+    const targets = resolve(from, specifier);
+    entries.set(specifier, targets);
+    return targets;
   }
 
   return { candidates, isWeb };

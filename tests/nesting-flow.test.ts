@@ -92,3 +92,84 @@ describe('rendered expressions', () => {
     expect(check('const Deep = () => <Deep/>; <Deep/>; <p><div/></p>')).toHaveLength(1);
   });
 });
+
+describe('branch and binding identity', () => {
+  it.each([
+    'function App({a,b}) { const T = a ? "div" : "button"; if (a && b) return <T><button/></T>; }',
+    'function App({a,b}) { const T = b ? "button" : "div"; return a || b ? null : <T><button/></T> }',
+    'function App({ok}) { const T = ok ? "button" : "div"; return ok ? <T/> : <T><button/></T> }',
+    'function App({ok}) { const T = ok ? "button" : "div"; if (!ok) return <T><button/></T>; return <T/> }',
+    'function App({ok}) { const T = ok ? "button" : "div"; if (ok) return <T/>; else return <T><button/></T> }',
+    'function App({ok}) { const T = ok ? "div" : "button"; return ok && <T><button/></T> }',
+    'function App({kind}) { const T = kind === "b" ? "button" : "div"; return <T>{kind === "x" && <button/>}</T> }',
+    'function App({kind}) { const T = kind === "b" ? "button" : "div"; if(kind === "x") return <T><button/></T> }',
+    'function App({ok}) { let T = "button"; if(ok) return null; else T = "div"; return <T><button/></T> }',
+    'function App({ok}) { let T = "div"; if(ok) { let T = "span"; T = "button" } return <T><button/></T> }',
+    'function App(){ let el = <span/>; const copy = el; el = <button/>; return <button>{copy}</button> }',
+    'let el = <span/>; const copy = el; el = <button/>; export default <button>{copy}</button>',
+    'let el = <span/>; export const first = <button>{el}</button>; el = <button/>;',
+    'function App(){ let el = <button/>; const current = () => el; el = <span/>; return <button>{current()}</button> }',
+  ])('does not combine incompatible states: %s', source => {
+    expect(check(source)).toEqual([]);
+  });
+
+  it.each([
+    'function App({ok}) { const T = ok ? "button" : "div"; return ok ? <T><button/></T> : <T/> }',
+    'function App({ok}) { const T = ok ? "button" : "div"; if (ok) return <T><button/></T>; return <T/> }',
+    'function App({kind}) { const T = kind === "b" ? "button" : "div"; return <T>{kind === "b" && <button/>}</T> }',
+    'function App({x,y}) { const T = x === "b" ? "button" : "div"; return <T>{y === "x" && <button/>}</T> }',
+    'function App(){ let el = <button/>; const copy = el; el = <span/>; return <button>{copy}</button> }',
+    'let el = <button/>; const copy = el; el = <span/>; export default <button>{copy}</button>',
+    'let el = <span/>; el = <button/>; const copy = el; el = null; export default <button>{copy}</button>',
+    'function App(){ let el = <span/>; const current = () => el; el = <button/>; return <button>{current()}</button> }',
+    'function Box({ok}) { let T = "div"; if (ok) return null; else T = "button"; return <T><button/></T> } <Box ok={false}/>',
+  ])('retains a definite nested button: %s', source => {
+    expect(check(source)).toEqual([expect.stringContaining('<button> inside <button>')]);
+  });
+
+  it('distinguishes a captured module value from a live export', () => {
+    const sources = new Map([
+      ['tag.ts', 'let tag = "button"; export default tag; export {tag}; tag = "span";'],
+      ['view.tsx', 'import Copy, {tag as Live} from "./tag"; export default <button><Copy/><Live/></button>'],
+    ]);
+    expect([...analyze(createGraph(sources), 'view.tsx').values()]).toHaveLength(1);
+  });
+
+  it.each(['h("button", null, h("button"))', 'const tree = h("button", null, h("button"))', 'function App() { return h("button", null, h("button")); }'])(
+    'follows a barrel-exported React factory in %s', source => {
+      const graph = createGraph(new Map([
+        ['h.ts', 'export { createElement as h } from "react"'],
+        ['view.ts', 'import { h } from "./h";' + source],
+      ]));
+      expect(graph.isWeb('view.ts')).toBe(true);
+      expect(analyze(graph, 'view.ts').size).toBe(1);
+    },
+  );
+});
+
+describe('conditional collection members', () => {
+  it.each([
+    'const items = [1].filter(() => flag); <p>{!flag && items.map(x => <div/>)}</p>',
+    'const items = [1,2].filter(x => x === 1 && flag && enabled); <p>{!enabled && items.map(x => <div/>)}</p>',
+    'const items = [<span/>, <div/>].filter((x,i) => i === 0 || show); <p>{!show && items}</p>',
+    'const items = rows.filter(() => flag).filter(() => enabled); <p>{!flag && items.map(() => <div/>)}</p>',
+    'const items = [<div/>].filter(() => flag); <p>{!flag && items}</p>',
+    'const items = rows.filter(() => flag); <p>{!flag && items.map(x => <div/>)}</p>',
+    'const items = [1,2].filter(() => flag).map(x => <div/>); <p>{!flag && items}</p>',
+    'const items = rows.map(x => <div/>); <p>{items.length === 0 && items}</p>',
+    'const items = [1].map(x => <div/>); <p>{items.length > 1 && items}</p>',
+    'const items = [1].filter(() => flag).map(x => x); <p>{!flag && items.map(() => <div/>)}</p>',
+  ])('preserves empty and filtered paths: %s', source => {
+    expect(check(source)).toEqual([]);
+  });
+
+  it.each([
+    'const items = [1].filter(() => flag); <p>{flag && items.map(x => <div/>)}</p>',
+    'const items = rows.map(row => <div/>); <p>{items.length > 1 && items}</p>',
+    'const items = rows.map(row => <div/>); <p>{items.length === 2 && items}</p>',
+    'const items = rows.map(x => x).map((row, i) => i > 0 ? <div/> : null); <p>{items}</p>',
+    'const items = [1,2].filter(() => flag).flatMap(() => [<div/>]); <p>{items}</p>',
+  ])('preserves reachable rows: %s', source => {
+    expect(check(source)).toEqual([expect.stringContaining('<div> inside <p>')]);
+  });
+});

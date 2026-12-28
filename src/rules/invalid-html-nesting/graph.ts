@@ -72,7 +72,32 @@ function containsJSX(node: unknown): boolean {
   return false;
 }
 
+type Parse = (path: string, source: string) => Program | undefined;
 type ReverseEdges = Map<string, Set<string>>;
+type ModuleTarget = { kind: 'local'; path: string } | { kind: 'ambiguous' } | { kind: 'unresolved' };
+
+function couldExportFactory(text: string): boolean {
+  // Calling React.createElement or document.createElement does not export
+  // the factory itself. Avoid promoting every consumer of such components.
+  return /['"]react\/jsx(?:-dev)?-runtime['"]/.test(text) ||
+    (/['"]react['"]/.test(text) && /\bcreateElement\b(?!\s*\()|\bexport\s*(?:\*|\{[^}]*\bdefault\b)/.test(text));
+}
+
+function exportsBinding(program: Program | undefined): boolean {
+  return !!program?.body.some(node => {
+    switch (node.type) {
+      case 'ExportAllDeclaration': return node.exportKind !== 'type';
+      case 'ExportNamedDeclaration':
+        if (node.exportKind === 'type') return false;
+        if (node.source) return /^react(?:\/jsx(?:-dev)?-runtime)?$/.test(node.source.value);
+        return !!node.specifiers.length || node.declaration?.type === 'VariableDeclaration';
+      case 'ExportDefaultDeclaration':
+        return node.declaration.type !== 'FunctionDeclaration' && node.declaration.type !== 'ClassDeclaration';
+      case 'ExpressionStatement': return node.expression.type === 'AssignmentExpression';
+      default: return false;
+    }
+  });
+}
 
 export class ModuleGraph {
   private readonly resolver;
@@ -82,18 +107,46 @@ export class ModuleGraph {
   private readonly importsByPath = new Map<string, readonly string[]>();
   private readonly candidatesByPath = new Map<string, readonly string[]>();
   private reverse?: ReverseEdges;
+  private factoryConsumers?: Set<string>;
 
-  constructor(private readonly files: ReadonlyMap<string, string>) {
+  constructor(private readonly files: ReadonlyMap<string, string>, private readonly parse: Parse = parseScript) {
     this.resolver = createResolver(files);
   }
 
   isWeb(path: string): boolean {
-    return this.resolver.isWeb(path, () => containsJSX(this.read(path)));
+    return this.resolver.isWeb(path, () => containsJSX(this.read(path)), () => this.mayUseFactory(path));
   }
 
-  resolve(from: string, specifier: string): string | undefined {
+  // A file may call h(...) without JSX or any direct reference to React.
+  // Follow possible re-exports using the lightweight import graph. The
+  // interpreter still has to prove the actual binding before reporting.
+  mayUseFactory(path: string): boolean {
+    const text = this.files.get(path);
+    if (!text || !text.includes('(')) return false;
+    if (/react\/jsx(?:-dev)?-runtime|\bReact\.createElement\b/.test(text) ||
+        /\bcreateElement\b/.test(text) && /['"]react['"]/.test(text)) return true;
+    if (!/\b(?:import|require)\b/.test(text)) return false;
+    if (!this.factoryConsumers) {
+      const consumers = new Set<string>();
+      for (const [file, source] of this.files) {
+        if (isScript(file) && couldExportFactory(source) && /\bexports?\b/.test(source) &&
+            exportsBinding(this.read(file))) consumers.add(file);
+      }
+      for (const file of consumers) {
+        if (!/\bexports?\b/.test(this.files.get(file)!)) continue;
+        const edges = this.reverse ??= this.reverseEdges();
+        for (const importer of edges.get(file) ?? []) consumers.add(importer);
+      }
+      this.factoryConsumers = consumers;
+    }
+    return this.factoryConsumers.has(path);
+  }
+
+  resolve(from: string, specifier: string): ModuleTarget {
     const targets = this.resolver.candidates(from, specifier);
-    return targets.length === 1 ? targets[0] : undefined;
+    if (!targets.length) return { kind: 'unresolved' };
+    if (targets.length > 1) return { kind: 'ambiguous' };
+    return { kind: 'local', path: targets[0]! };
   }
 
   program(path: string): Program | undefined {
@@ -103,13 +156,18 @@ export class ModuleGraph {
   }
 
   private read(path: string, repeated = false): Program | undefined {
-    if (this.shared.has(path)) return this.shared.get(path);
+    if (this.shared.has(path)) {
+      const hit = this.shared.get(path);
+      this.shared.delete(path);
+      this.shared.set(path, hit);
+      return hit;
+    }
     if (this.programs.has(path)) return this.programs.get(path);
     const text = this.files.get(path);
     if (text === undefined || !isScript(path)) return;
     let program;
     try {
-      program = parseScript(path, text);
+      program = this.parse(path, text);
     } catch (error) {
       // Unsupported syntax in an unrelated file is not evidence of invalid nesting.
       if (!(error instanceof SyntaxError)) throw error;
@@ -158,18 +216,20 @@ export class ModuleGraph {
     return edges;
   }
 
-  callers(changed: Iterable<string>): Set<string> {
+  // Yield each confirmed caller while its parsed import list and AST are still hot.
+  *callers(changed: Iterable<string>) {
     const seen = new Set(changed);
-    if (!seen.size) return seen;
+    if (!seen.size) return;
     const edges = this.reverse ??= this.reverseEdges();
+    yield* seen;
     for (const target of seen) {
       for (const file of edges.get(target) ?? []) {
         if (!seen.has(file) && this.imports(file).some(s => this.resolver.candidates(file, s).includes(target))) {
           seen.add(file);
+          yield file;
         }
       }
     }
-    return seen;
   }
 
   // An unchanged import can acquire, lose or change its target. Compare the
@@ -198,6 +258,6 @@ export class ModuleGraph {
   }
 }
 
-export function createGraph(files: ReadonlyMap<string, string>): ModuleGraph {
-  return new ModuleGraph(files);
+export function createGraph(files: ReadonlyMap<string, string>, parse: Parse = parseScript): ModuleGraph {
+  return new ModuleGraph(files, parse);
 }

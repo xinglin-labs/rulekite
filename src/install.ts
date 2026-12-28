@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertNoLegacyConfig, readConfig } from './config.js';
+import { readWorkingConfig } from './init/config.js';
 import { hasExternalManager, read } from './init/managers.js';
 import { installHook, skippedReason } from './init/setup.js';
 
@@ -22,7 +23,7 @@ function installForConsumer() {
   // prevent installing the package needed to diagnose them.
   try {
     assertNoLegacyConfig(source, 'package.json');
-    if (readConfig(read(join(root, 'rulekite.jsonc'))).hooks.autoInstall !== true) return;
+    if (readConfig(readWorkingConfig(root)).hooks.autoInstall !== true) return;
   } catch (error) {
     console.warn('RuleKite: skipping automatic setup. ' + (error instanceof Error ? error.message : String(error)));
     return;

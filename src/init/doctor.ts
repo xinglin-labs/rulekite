@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { assertNoLegacyConfig, readConfig } from '../config.js';
+import { readWorkingConfig } from './config.js';
 import { externalPlan, localCommandReady } from './external.js';
 import { integration, read } from './managers.js';
 import { inspectNativeHook, installHook, installedCli, repoRoot, skippedReason } from './setup.js';
@@ -10,7 +11,7 @@ function diagnose(fix: boolean) {
   if (!source) throw new Error('Expected package.json at the Git root.');
   assertNoLegacyConfig(source, 'package.json');
   const pkg = JSON.parse(source);
-  const { autoInstall } = readConfig(read('rulekite.jsonc')).hooks;
+  const { autoInstall } = readConfig(readWorkingConfig()).hooks;
   const mode = integration(source, autoInstall);
   console.log('Pre-commit manager: ' + mode);
   if (!pkg.devDependencies?.rulekite && !pkg.dependencies?.rulekite) {

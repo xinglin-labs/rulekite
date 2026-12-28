@@ -30,6 +30,18 @@ describe('import-path-case staged checks', () => {
     expect(check().status).toBe(0);
   });
 
+  it('only checks CommonJS calls outside a shadowed require binding', () => {
+    stage('src/Dialog.tsx');
+    const local = "function lookup(require) { return require('./dialog'); }";
+    stage('src/page.ts', local);
+    expect(check().status).toBe(0);
+    stage('src/page.ts', local + "\nrequire('./dialog');");
+    const result = check();
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('"src/page.ts": 2:10');
+    expect(result.output).not.toContain('"src/page.ts": 1:');
+  });
+
   it('uses staged aliases and exclusions while keeping excluded targets in the index', () => {
     stage('rulekite.jsonc', JSON.stringify({
       files: { exclude: ['components/', 'src/ignored.ts'] },

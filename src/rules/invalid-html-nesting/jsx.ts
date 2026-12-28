@@ -18,7 +18,7 @@ function text(raw: string) {
 
 // Native host styling and event handlers cannot affect nesting. Component
 // props remain unrestricted because a wrapper can render any one of them.
-const hostProps = new Set([
+export const hostProps = new Set([
   'children', 'controls', 'datetime', 'for', 'href', 'htmlfor', 'id', 'label',
   'multiple', 'size', 'span', 'src', 'tabindex', 'type', 'usemap', 'value',
 ]);
@@ -53,6 +53,5 @@ export function jsx(node: t.JSXElement | t.JSXFragment, scope: Scope, evaluate: 
   const name = open.name;
   const tag = name.type === 'JSXIdentifier' && /^[a-z]/.test(name.name) ? name.name :
     name.type === 'JSXNamespacedName' ? unknown() : evaluate(name, scope);
-  const dynamic = typeof tag === 'string' && (name.type !== 'JSXIdentifier' || name.name !== tag);
-  return { kind: 'element', tag, dynamic, props: data, site: site(scope.path, node) };
+  return { kind: 'element', tag, props: data, site: site(scope.path, node) };
 }

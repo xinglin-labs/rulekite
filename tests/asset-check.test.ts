@@ -47,6 +47,19 @@ describe('asset-path-case staged checks', () => {
     expect(check().status).toBe(0);
   });
 
+  it('checks logical results and default props in the staged file', () => {
+    stage('public/Logo.svg');
+    const bad = "const Icon = ({ src = '/logo.svg' }) => <img src={ok && '/logo.svg' || src}/>;";
+    const good = bad.replaceAll('/logo.svg', '/Logo.svg');
+    stage('src/icon.tsx', bad);
+    writeFileSync(path('src/icon.tsx'), good);
+    const result = check();
+    expect(result.status).toBe(1);
+    expect(result.output.match(/Use "\/Logo\.svg"/g)).toHaveLength(2);
+    stage('src/icon.tsx', good);
+    expect(check().status).toBe(0);
+  });
+
   it('handles aliases, root paths and stylesheet-relative URLs while retaining excluded targets', () => {
     stage('rulekite.jsonc', JSON.stringify({
       files: { exclude: ['static/', 'assets/', 'src/ignored.ts'] },

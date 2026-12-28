@@ -13,13 +13,16 @@ export function decode(source: Buffer) {
   return new TextDecoder('utf-8', { fatal: true }).decode(source);
 }
 
-export function createPathContext(paths: () => Iterable<string>) {
+export function createPathContext(paths: () => Iterable<string>, parsed?: (path: string, program: Program) => void) {
   // Rules run consecutively for one file. Drop its syntax tree when moving to the next script.
   let cached: { file: SourceFile; program: Program } | undefined;
   return {
     index: createPathIndex(paths),
     script(file: SourceFile) {
-      if (cached?.file !== file) cached = { file, program: parseScript(file.path, decode(file.source)) };
+      if (cached?.file !== file) {
+        cached = { file, program: parseScript(file.path, decode(file.source)) };
+        parsed?.(file.path, cached.program);
+      }
       return cached.program;
     },
   };

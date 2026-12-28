@@ -40,7 +40,11 @@ export function scriptReferences(program: Program, path: string): Reference[] {
       case 'JSXExpressionContainer':
         return visit(node.expression, candidate);
       case 'VariableDeclarator':
+        visit(node.id);
         return visit(node.init, true);
+      case 'AssignmentPattern':
+        visit(node.left);
+        return visit(node.right, true);
       case 'ClassProperty':
       case 'ObjectProperty':
       case 'JSXAttribute':
@@ -48,14 +52,16 @@ export function scriptReferences(program: Program, path: string): Reference[] {
       case 'ArrayExpression':
         return visit(node.elements, true);
       case 'AssignmentExpression':
+        visit(node.left);
         return visit(node.right, node.operator === '=');
       case 'ArrowFunctionExpression':
+        visit(node.params);
         return visit(node.body, true);
       case 'ReturnStatement':
         return visit(node.argument, true);
       case 'LogicalExpression':
-        if (node.operator !== '||' && node.operator !== '??') break;
-        visit(node.left, candidate);
+        // A literal URL is truthy, so it can never be the result on the left of &&.
+        visit(node.left, candidate && node.operator !== '&&');
         return visit(node.right, candidate);
       case 'ConditionalExpression':
         visit(node.consequent, candidate);

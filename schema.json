@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "RuleKite",
-  "description": "Repository settings for RuleKite staged checks and hook installation.",
+  "description": "Settings for staged checks and hook installation. Save as rulekite.jsonc at the Git root.",
   "type": "object",
   "additionalProperties": false,
   "properties": {

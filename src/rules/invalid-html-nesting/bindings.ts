@@ -1,11 +1,12 @@
 import type * as t from '@babel/types';
 import {
-  choose, field, is, keyOf, lazy, list, props, Scope, truth, unknown, type Read, type Value,
+  choose, field, guardedItem, inverse, is, keyOf, lazy, list, props, Scope, truth, unknown,
+  type Read, type Unknown, type Value,
 } from './values.js';
 
 export type Evaluate = (node: t.Node | null | undefined, scope: Scope) => Value;
 
-export function bindPattern(
+function bindPattern(
   node: t.Node, read: Read, scope: Scope, evaluate: Evaluate,
 ) {
   switch (node.type) {
@@ -46,7 +47,7 @@ export function bindPattern(
         if (!item) return;
         bindPattern(item, lazy(() => {
           const value = read();
-          return is(value, 'list') ? value.items[index] : unknown();
+          return is(value, 'list') ? guardedItem(value, index, value.items[index]) : unknown();
         }), scope, evaluate);
       });
       break;
@@ -66,6 +67,7 @@ function assignment(stmt: t.Statement, scope: Scope, evaluate: Evaluate) {
   if (!method || !['push', 'pop', 'shift', 'unshift', 'splice'].includes(method)) return;
   const current = scope.get(key);
   if (!is(current, 'list')) return;
+  if (current.length) return { key, value: unknown() };
   const items = [...current.items];
   const args = expr.arguments.map(arg => evaluate(arg, scope));
   if (method === 'pop') items.pop();
@@ -78,33 +80,22 @@ function assignment(stmt: t.Statement, scope: Scope, evaluate: Evaluate) {
 
 const statements = (s: t.Statement) => s.type === 'BlockStatement' ? s.body : [s];
 
-export function applyEffect(stmt: t.Statement, scope: Scope, evaluate: Evaluate) {
-  if (stmt.type === 'ExpressionStatement') {
-    const update = assignment(stmt, scope, evaluate);
-    if (update) scope.set(update.key, update.value);
-  }
-  if (stmt.type !== 'IfStatement') return;
-  const yes = statements(stmt.consequent);
-  const no = stmt.alternate && statements(stmt.alternate);
-  const a = yes.length === 1 && assignment(yes[0]!, scope, evaluate);
-  const b = no?.length === 1 && assignment(no[0]!, scope, evaluate);
-  if (!a && !b) return;
-  const test = truth(evaluate(stmt.test, scope));
-  if (a) scope.set(a.key, choose(test, a.value, b && b.key === a.key ? b.value : scope.get(a.key)));
-  if (b && (!a || a.key !== b.key)) scope.set(b.key, choose(test, scope.get(b.key), b.value));
-}
-
-export function declare(node: t.Node, scope: Scope, evaluate: Evaluate) {
+function declare(node: t.Node, scope: Scope, evaluate: Evaluate) {
   if (node.type === 'FunctionDeclaration' && node.id) {
     scope.set(node.id.name, { kind: 'function', scope, node });
   } else if (node.type === 'ClassDeclaration' && node.id) {
     scope.bind(node.id.name, lazy(() => evaluate(node, scope)));
   } else if (node.type === 'VariableDeclaration') {
     for (const entry of node.declarations) {
-      bindPattern(entry.id, lazy(() => evaluate(entry.init, scope)), scope, evaluate);
+      const capture = scope.capture();
+      bindPattern(entry.id, lazy(() => evaluate(entry.init, capture)), scope, evaluate);
     }
   } else if (node.type === 'ExportNamedDeclaration' || node.type === 'ExportDefaultDeclaration') {
     if (node.declaration) declare(node.declaration, scope, evaluate);
+    if (node.type === 'ExportDefaultDeclaration') {
+      const capture = scope.capture();
+      scope.bind('default', lazy(() => evaluate(node.declaration, capture)));
+    }
   }
 }
 
@@ -125,41 +116,77 @@ export function parameters(fn: t.Function, args: Value[], parent: Scope, evaluat
   return scope;
 }
 
-// Follow only actual return statements. A nested callback has its own return boundary.
-export function evaluateBlock(body: t.Statement[], scope: Scope, evaluate: Evaluate): Value {
-  for (const s of body) if (s.type === 'FunctionDeclaration') declare(s, scope, evaluate);
-  for (const [index, statement] of body.entries()) {
-    switch (statement.type) {
-      case 'ReturnStatement': return evaluate(statement.argument, scope);
-      case 'VariableDeclaration':
-        declare(statement, scope, evaluate);
-        break;
-      case 'ExpressionStatement':
-        applyEffect(statement, scope, evaluate);
-        break;
-      case 'IfStatement': {
-        const yes = statements(statement.consequent);
-        const no = statement.alternate && statements(statement.alternate);
-        const returns = (ss: t.Statement[]) => ss.some(s => s.type === 'ReturnStatement');
-        if (returns(yes) || (no && returns(no))) {
-          const test = truth(evaluate(statement.test, scope));
-          const rest = body.slice(index + 1);
-          const run = (ss: t.Statement[]) => evaluateBlock(returns(ss) ? ss : [...ss, ...rest], scope.child(), evaluate);
-          if (typeof test === 'boolean') return run(test ? yes : no ?? []);
-          // Avoid branching exponentially on successive guards.
-          if (no && returns(yes) && returns(no)) return choose(test, run(yes), run(no));
-          const next = evaluateBlock(rest, scope.child(), evaluate);
-          return choose(test, returns(yes) ? run(yes) : next, no && returns(no) ? run(no) : next);
-        }
-        applyEffect(statement, scope, evaluate);
-        break;
+export type Guard = Unknown | (() => boolean | Unknown);
+export type Inspect = (node: t.Statement | t.Expression, scope: Scope, guards: Guard[]) => void;
+interface Exit { done: boolean; value: Value }
+
+const fallthrough: Exit = { done: false, value: undefined };
+const negate = (test: Unknown | boolean) => typeof test === 'boolean' ? !test : inverse(test);
+
+// A component definition and a call with concrete props share one statement
+// walker. Only the former inspects independent JSX roots in callback bodies.
+export function evaluateBlock(
+  body: t.Statement[], scope: Scope, evaluate: Evaluate, inspect?: Inspect, guards: Guard[] = [], depth = 0,
+): Exit {
+  if (depth > 64) return { done: true, value: unknown() };
+  for (const stmt of body) if (stmt.type === 'FunctionDeclaration') declare(stmt, scope, evaluate);
+  const early: { test: Unknown; value: Value }[] = [];
+  const finish = (value: Value, done: boolean) => {
+    for (let i = early.length - 1; i >= 0; i--) value = choose(early[i]!.test, early[i]!.value, value);
+    return { value, done };
+  };
+  for (const stmt of body) {
+    if (stmt.type === 'IfStatement') {
+      inspect?.(stmt.test, scope, guards);
+      const test = truth(evaluate(stmt.test, scope));
+      const branch = (node: t.Statement | null | undefined, guard: Unknown | boolean) => {
+        const child = scope.child();
+        if (!node || guard === false) return { child, ...fallthrough };
+        const path = guard === true ? guards : guards.concat(guard);
+        return { child, ...evaluateBlock(statements(node), child, evaluate, inspect, path, depth + 1) };
+      };
+      const yes = branch(stmt.consequent, test);
+      const no = branch(stmt.alternate, negate(test));
+      if (yes.done && no.done) return finish(choose(test, yes.value, no.value), true);
+      if (yes.done || no.done) {
+        const returning = yes.done ? test : negate(test);
+        const exit = yes.done ? yes : no;
+        if (typeof returning === 'boolean') return finish(exit.value, true);
+        early.push({ test: returning, value: exit.value });
+        guards = guards.concat(inverse(returning));
       }
-      case 'TryStatement':
-      case 'SwitchStatement':
-      case 'ForStatement':
-      case 'WhileStatement':
-        return unknown();
+      if (!yes.child.writes && !no.child.writes) continue;
+      for (const key of new Set([...yes.child.writes ?? [], ...no.child.writes ?? []])) {
+        const read = (child: Scope) => child.writes?.has(key) ? child.get(key) : scope.get(key);
+        const next = yes.done ? read(no.child) : no.done ? read(yes.child) :
+          choose(test, read(yes.child), read(no.child));
+        scope.assign(key, next);
+      }
+      continue;
+    }
+    if (stmt.type !== 'FunctionDeclaration') declare(stmt, scope, evaluate);
+    inspect?.(stmt, scope, guards);
+    if (stmt.type === 'ReturnStatement') {
+      return finish(inspect ? undefined : evaluate(stmt.argument, scope), true);
+    }
+    const update = assignment(stmt, scope, evaluate);
+    if (update) scope.assign(update.key, update.value);
+    if (!inspect && ['TryStatement', 'SwitchStatement', 'ForStatement', 'WhileStatement'].includes(stmt.type)) {
+      return finish(unknown(), true);
     }
   }
-  return undefined;
+  return finish(undefined, false);
+}
+
+// Import bindings are hoisted. Delay all other initialization until imports
+// are registered, then process assignments in source order without executing code.
+export function initializeModule(body: t.Statement[], scope: Scope, evaluate: Evaluate) {
+  if (hasEffects(body)) evaluateBlock(body, scope, evaluate, () => {});
+  else for (const stmt of body) declare(stmt, scope, evaluate);
+}
+
+export function hasEffects(body: t.Statement[]) {
+  return body.some(stmt => stmt.type === 'IfStatement' || stmt.type === 'ExpressionStatement' &&
+    (stmt.expression.type === 'AssignmentExpression' || stmt.expression.type === 'CallExpression' &&
+      stmt.expression.callee.type === 'MemberExpression'));
 }

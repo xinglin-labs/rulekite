@@ -35,6 +35,18 @@ function config(text: string) {
   return errors.length ? {} : fields(value);
 }
 
+// Only leading comment directives select a JSX runtime. A package banner
+// must never let the search escape into a string or a later code comment.
+function jsxImportSource(source: string): string | undefined {
+  if (!source.includes('@jsxImportSource')) return;
+  const leading = /\s*(?:\/\*([\s\S]*?)\*\/|\/\/([^\r\n]*)|#![^\r\n]*)/y;
+  let comment;
+  while ((comment = leading.exec(source))) {
+    const value = (comment[1] ?? comment[2])?.match(/^[ \t*]*@jsxImportSource[ \t]+([^\s*]+)/m);
+    if (value) return value[1];
+  }
+}
+
 // Every path here is relative to the Git root. Never read a checkout or execute project config.
 export function readSettings(files: ReadonlyMap<string, string>) {
   const manifests = new Map<string, Manifest>();
@@ -106,12 +118,11 @@ export function readSettings(files: ReadonlyMap<string, string>) {
     return result;
   }
 
-  function isWeb(path: string, containsJSX: () => boolean) {
+  function isWeb(path: string, containsJSX: () => boolean, mayUseFactory: () => boolean) {
     const source = files.get(path);
     if (!source || !isScript(path) || /\.(?:native|ios|android)\.[^.]+$/i.test(path)) return false;
     const { projects, dependencies } = context(path);
-    const pragma = source.match(/^\s*\/\*[\s\S]*?@jsxImportSource\s+([^\s*]+)/)?.[1];
-    const runtime = pragma ?? projects[0]?.jsxImportSource;
+    const runtime = jsxImportSource(source) ?? projects[0]?.jsxImportSource;
     if (runtime && otherSignals.some(pkg => pkg === runtime || runtime.startsWith(pkg + '/'))) return false;
     const web = /\.web\.[^.]+$/i.test(path) || /['"](?:react-dom|next)(?:\/|['"])/.test(source);
     if (!web && dependencies && !has(dependencies, webSignals)) {
@@ -121,9 +132,8 @@ export function readSettings(files: ReadonlyMap<string, string>) {
     // Plain JS often contains HTML strings or comparisons. Require actual JSX
     // before treating it as a page. A React factory may also occur without JSX.
     return /\.[jt]sx$/i.test(path)
-      || /react\/jsx(?:-dev)?-runtime|\bReact\.createElement\b/.test(source)
-      || /\bcreateElement\b/.test(source) && /['"]react['"]/.test(source)
-      || !/\.[cm]?ts$/i.test(path) && /<[\w>]/.test(source) && containsJSX();
+      || (!/\.[cm]?ts$/i.test(path) && /<[\w>]/.test(source) && containsJSX())
+      || mayUseFactory();
   }
 
   return { manifests, names, context, isWeb };

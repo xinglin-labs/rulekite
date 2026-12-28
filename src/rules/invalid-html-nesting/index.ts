@@ -1,56 +1,50 @@
-import { createFilter, isGenerated } from '../../config.js';
-import { indexedFiles, readBlobs, type stagedChanges } from '../../git.js';
+import type { Entry } from '../../git.js';
+import { parseScript } from '../path-case/scripts.js';
 import type { FileRule } from '../engine.js';
-import { analyze } from './analyze.js';
+import { createAnalyzer } from './analyze.js';
 import { createGraph } from './graph.js';
 import { isScript } from './graph/settings.js';
+import { StagedScripts, type Changes } from './snapshot.js';
 
-type Changes = ReturnType<typeof stagedChanges>;
-const settingsFile = /(?:^|\/)(?:package|[tj]sconfig[^/]*)\.json$/i;
-
-function snapshot(changes: Changes, exclude: string[]) {
-  const relevant = createFilter(exclude, path => isScript(path) || settingsFile.test(path));
-  const staged = changes.entries.filter(e => relevant(e.path));
-  const replaced = changes.previous.filter(e => relevant(e.path));
-  if (!staged.length && !replaced.length) return;
-  const files = [...indexedFiles(changes.omitted)].filter(e => relevant(e.path));
-  const current = new Map<string, string>();
-  const load = (entries: typeof files, target: Map<string, string>) => {
-    for (const { path, source } of readBlobs(entries, 1024)) {
-      if (!isGenerated(source)) target.set(path, source.toString('utf8'));
-    }
-  };
-  load(files, current);
-  // Reconstruct the previous snapshot from the old side of Git's raw diff.
-  // Both snapshots share unchanged blobs and ignore working tree edits.
-  const before = new Map(current);
-  for (const { path } of staged) before.delete(path);
-  load(replaced, before);
-  return { current, before, edited: new Set(staged.map(s => s.path)) };
-}
+export { StagedScripts };
 
 export function checkNesting(
   current: ReadonlyMap<string, string>, before: ReadonlyMap<string, string>, edited: ReadonlySet<string>,
+  parse = parseScript,
 ) {
-  const now = createGraph(current);
+  const now = createGraph(current, parse);
   const checked = new Set<string>();
   const findings: { path: string; message: string }[] = [];
   if (![...current.keys()].some(path => now.isWeb(path))) return { checked, findings };
   const direct = new Set<string>();
   const indirect = new Map<string, { path: string; message: string }>();
-  const previous = createGraph(before);
+  const previous = createGraph(before, (path, source) =>
+    current.get(path) === source ? now.program(path) : parseScript(path, source));
+  const inspect = createAnalyzer(now);
+  const historical = createAnalyzer(previous);
   const changed = now.retargeted(previous);
   for (const path of edited) if (isScript(path)) changed.add(path);
   for (const path of now.callers(changed)) {
     if (!now.isWeb(path)) continue;
     if (edited.has(path)) checked.add(path);
-    const issues = analyze(now, path);
+    const issues = inspect(path);
     if (!issues.size) continue;
-    // Unchanged callers have stable positions. Compare each individual relationship,
-    // so fixing an old violation cannot hide a new one elsewhere in the same file.
-    const old = !edited.has(path) && previous.isWeb(path) ? analyze(previous, path) : undefined;
-    for (const [key, issue] of issues) {
-      if (old?.has(key)) continue;
+    // Remove exact matches first. A relocated definition can consume one
+    // remaining match at the same caller, never all siblings at that site.
+    if (!edited.has(path) && previous.isWeb(path)) {
+      const remaining = new Map<string, number>();
+      for (const [id, old] of historical(path)) {
+        if (!issues.delete(id)) remaining.set(old.key, (remaining.get(old.key) ?? 0) + 1);
+      }
+      for (const [id, issue] of issues) {
+        const count = remaining.get(issue.key) ?? 0;
+        if (count > 0) {
+          issues.delete(id);
+          remaining.set(issue.key, count - 1);
+        }
+      }
+    }
+    for (const issue of issues.values()) {
       const finding = { path, message: issue.message };
       if (issue.indirect) indirect.set(issue.relationship, finding);
       else {
@@ -65,10 +59,12 @@ export function checkNesting(
   return { checked, findings };
 }
 
-export function invalidHtmlNesting(changes: Changes, level: FileRule['level'], exclude: string[]) {
-  const inputs = snapshot(changes, exclude);
+export function invalidHtmlNesting(
+  changes: Changes, level: FileRule['level'], scripts: StagedScripts, index: () => readonly Entry[],
+) {
+  const inputs = scripts.snapshot(changes, index);
   if (!inputs) return;
-  const { checked, findings } = checkNesting(inputs.current, inputs.before, inputs.edited);
+  const { checked, findings } = checkNesting(inputs.current, inputs.before, inputs.edited, scripts.parse);
   return {
     checked,
     rule: {

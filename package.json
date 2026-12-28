@@ -1,7 +1,7 @@
 {
   "name": "rulekite",
   "version": "0.4.0",
-  "description": "Check file length, directory names, path casing and React HTML nesting before committing.",
+  "description": "Check staged file length, directory names, asset and import path casing, and React HTML nesting with Git hooks.",
   "license": "MIT",
   "author": "xing-lin (https://github.com/xing-lin)",
   "homepage": "https://github.com/xinglin-labs/rulekite#readme",

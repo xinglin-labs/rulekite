@@ -3,6 +3,7 @@ import { unlinkSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { createTwoFilesPatch } from 'diff';
 import { readConfig } from '../config.js';
+import { readWorkingConfig } from './config.js';
 import { externalPlan, localCommandReady } from './external.js';
 import { integration, read } from './managers.js';
 import { managers, updateConfig, updateManifest, type Manager } from './manifest.js';
@@ -19,7 +20,7 @@ function plan(version: string, migrate: boolean) {
   const root = repoRoot();
   const manifest = read('package.json');
   if (manifest === undefined) throw new Error('A package.json is required at the repository root.');
-  const config = read('rulekite.jsonc');
+  const config = readWorkingConfig();
   const { autoInstall } = readConfig(config).hooks;
   const mode = integration(manifest, autoInstall);
   const { text, manager, dependenciesChanged, packageManager, automatic } =
@@ -148,7 +149,7 @@ export async function init(version: string, preview: boolean, migrate = false): 
       }
     }
     if (!installedCli()) throw new Error('Install a local RuleKite release with rulekite.jsonc support before running init.');
-    const { autoInstall } = readConfig(read('rulekite.jsonc')).hooks;
+    const { autoInstall } = readConfig(readWorkingConfig()).hooks;
     if ((autoInstall === true) !== proposed.automatic) throw new Error('RuleKite installer changed during installation.');
     if (integration(read('package.json') ?? '', autoInstall) !== mode) {
       throw new Error('Hook manager changed during installation.');

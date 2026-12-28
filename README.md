@@ -3,6 +3,8 @@
 [![CI](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/xinglin-labs/rulekite/blob/main/LICENSE)
 
+> This README describes the development version on `main`. The published [rulekite@0.4.0](https://www.npmjs.com/package/rulekite/v/0.4.0) checks file length only and uses different configuration. Follow the [0.4.0 setup guide](https://github.com/xinglin-labs/rulekite/blob/v0.4.0/README.md) when installing that version.
+
 RuleKite runs five checks before a commit. The defaults block source files over **500 physical lines**, new or renamed directories containing uppercase letters or spaces, incorrect path casing in asset references or module imports, and invalid HTML nesting in React web components. It checks the exact content Git will commit, even when you stage only part of a file. Intent-to-add placeholders (`git add -N`) are excluded from staged settings and lookup targets.
 
 ```text
@@ -113,7 +115,7 @@ Commit blocked.
 
 URL lookups ignore queries and fragments and decode percent escapes once per segment. Suggestions preserve URL encoding, queries and fragments. An exact match wins. If there are several case-insensitive matches and no exact match, the report lists every candidate. Missing files are skipped.
 
-`asset-path-case` checks complete literal values where they are declared, including fixture data, literal fallbacks with `||` or `??`, and runtime TypeScript namespace constants. It skips comments, external URLs, dynamic imports, interpolated or concatenated paths, ambiguous relative JSX URLs and unsafe URL escapes. It does not evaluate project code, load build settings, inspect Tailwind classes or search untouched source files when an asset is renamed.
+`asset-path-case` checks complete literal values where they are declared, including fixture data, parameter and destructuring defaults, literal results of `&&`, `||` and `??`, and runtime TypeScript namespace constants. It skips comments, external URLs, dynamic imports, interpolated or concatenated paths, ambiguous relative JSX URLs and unsafe URL escapes. It does not evaluate project code, load build settings, inspect Tailwind classes or search untouched source files when an asset is renamed.
 
 ## import-path-case
 
@@ -135,7 +137,7 @@ RuleKite [error] import-path-case: module paths differ in case and may fail on c
 
 In TypeScript, the rule also looks for TypeScript source and declaration files corresponding to `.js`, `.mjs` and `.cjs` imports. A suggested fix keeps the runtime extension. For example, `./Reporter.js` becomes `./reporter.js` when the source is `reporter.ts`.
 
-The rule scans staged `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts` and `.cts` files, including TypeScript declarations. It checks ordinary, side-effect and type-only imports, named and wildcard re-exports, dynamic `import()`, TypeScript references such as `typeof import('./Header')`, and CommonJS `require()`. Paths must be literal strings. Variables, concatenation and template interpolation are skipped.
+The rule scans staged `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts` and `.cts` files, including TypeScript declarations. It checks ordinary, side-effect and type-only imports, named and wildcard re-exports, dynamic `import()`, TypeScript references such as `typeof import('./Header')`, and CommonJS `require()`. A local parameter or binding named `require` is skipped unless it is a recognized Node.js `createRequire` loader. Paths must be literal strings. Variables, concatenation and template interpolation are skipped.
 
 Relative paths resolve from the importing file. Configure aliases explicitly for other local prefixes. Any exact match passes. If several files match only when ignoring case, the report lists all candidates. Missing modules are skipped. Renaming a module alone does not trigger a search through unchanged files for old references.
 
@@ -162,8 +164,8 @@ function EditButton() {
 The check covers parent and ancestor constraints, including nested interactive controls, forms and links, block elements in paragraphs, invalid list and table children, and children of void elements. Use one interactive element, move a block outside its paragraph or add the missing table row group. Findings include a line, a column, the relevant elements and a suggested fix.
 
 - RuleKite infers React web usage from staged JavaScript, TypeScript, JSX, package metadata and local JS/TS settings. Shared JSX without a manifest stays eligible. Explicit native-only targets and recognized alternative JSX runtimes are skipped.
-- Added, renamed and modified web files must pass in full. RuleKite follows direct and transitive imports, including re-exports, and compares unchanged callers against `HEAD`. Only newly introduced relationships in those callers block the commit. Changes to module resolution can also trigger a check.
-- Static analysis follows local components, fragments, props, simple branches, helpers, arrays, list callbacks and React element factories. It recognizes selected Next.js and Radix UI components by import, including common `asChild` and portal patterns. It reads local `paths`, `baseUrl` and workspace package exports independently of the path-case rules.
+- Added, renamed and modified web files must pass in full. RuleKite follows direct and transitive imports, including re-exports, and compares unchanged callers against `HEAD`. Only newly introduced violations in those callers block the commit. For example, if one nested button becomes two at the same call site, the second one is reported. Changes to module resolution can also trigger a check.
+- Static analysis follows local components, fragments, explicit and default props, simple branches, assignments, helpers, filtered lists and React element factories, including local re-exports. It recognizes selected Next.js and Radix UI components by import, including common `asChild` and portal patterns. It reads local `paths`, `baseUrl` and workspace package exports independently of the path-case rules.
 - Unknown wrappers break the inferred ancestor chain. Dynamic import paths, ambiguous module targets, opaque library internals, complex data flow, unsupported syntax and very deep or recursive trees can hide violations. This check does not validate arbitrary HTML strings, required children or sibling order.
 - No cross-run cache or additional project dependencies are needed. Changing a widely used component can take longer because every affected caller is considered. The rule accepts `level` and `exclude` with no rule-specific options. Excluded files are omitted from this analysis, including module resolution.
 
@@ -179,7 +181,7 @@ Under `app/` and `src/app/` at the repository root, the rule exempts Next.js rou
 
 ## Configuration
 
-Use an optional `rulekite.jsonc` at the Git root. The [bundled schema](./schema.json) provides editor completions. Comments and trailing commas are supported. This example warns above 350 lines, adds exclusions, checks PDF references and maps `@` to `src` for both asset and module references.
+Use an optional `rulekite.jsonc` at the Git root. Use that exact lowercase name even on case-insensitive file systems. Rename or remove conflicting spellings in Git and in your working tree. The [bundled schema](./schema.json) provides editor completions. Comments and trailing commas are supported. This example warns above 350 lines, adds exclusions, checks PDF references and maps `@` to `src` for both asset and module references.
 
 ```jsonc
 {
@@ -229,7 +231,7 @@ For `asset-path-case` and `import-path-case`, a syntax error that prevents parsi
 
 Use repository-relative paths with forward slashes. A trailing slash includes the entire directory. Use `*` within one path segment or `**` across directories. Parentheses and square brackets are literal so Next.js route names work as written. Negated patterns and parent directory references are unsupported.
 
-Stage configuration changes with `git add rulekite.jsonc`. The staged check reads the configuration from the Git index, including a previously committed file that has no new changes. A missing file uses defaults. An invalid file blocks the commit. The `init` and `doctor` commands read the working tree.
+Stage configuration changes with `git add rulekite.jsonc`. The staged check reads the configuration from the Git index, including a previously committed file that has no new changes. A missing file uses defaults. An invalid file blocks the commit. The `init` and `doctor` commands read values from the working tree and check the filename in both the working tree and the index.
 
 ### Migrating from package.json
 

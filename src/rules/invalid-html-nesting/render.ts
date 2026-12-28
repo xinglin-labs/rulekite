@@ -1,20 +1,23 @@
 import { invalidNesting, type ElementInfo } from './content.js';
 import { externalComponent } from './external.js';
+import { hostProps } from './jsx.js';
 import type { Interpreter } from './evaluate.js';
 import {
-  field, is, merge, props, type Choice, type Element, type Props, type Site, type Unknown, type Value,
+  field, guardedItem, is, knownBranch, merge, props, type Choice, type Element, type Props, type Site, type Unknown, type Value,
 } from './values.js';
 
 interface Frame extends ElementInfo {
   site: Site;
   anchor: Site;
-  dynamic?: boolean;
+  conditionalTag?: boolean;
 }
 
 export interface Finding {
   key: string;
   relationship: string;
   indirect: boolean;
+  fixedTags: boolean;
+  definition: string;
   message: string;
 }
 
@@ -41,7 +44,7 @@ export class Renderer {
   readonly findings = new Map<string, Finding>();
   private readonly branches = new Map<Unknown, boolean>();
   private readonly active = new Set<Element>();
-  private readonly independent = new Set<Site>();
+  private readonly calls: Site[] = [];
   private remaining = 0;
   private depth = 0;
 
@@ -53,7 +56,7 @@ export class Renderer {
   }
 
   private branch(choice: Choice, run: (value: Value) => void) {
-    const known = this.branches.get(choice.test);
+    const known = knownBranch(this.branches, choice.test);
     if (known !== undefined) return run(known ? choice.yes : choice.no);
     this.branches.set(choice.test, true);
     run(choice.yes);
@@ -67,20 +70,22 @@ export class Renderer {
     const issue = invalidNesting(stack, child);
     if (!issue) return;
     const parent = stack[issue.ancestor]!;
-    // Don't repeat a dependency's internal errors at every import site.
-    if (parent.site.path !== this.file && child.site.path !== this.file &&
-        parent.anchor === child.anchor && (this.independent.has(child.anchor) || !parent.dynamic && !child.dynamic)) return;
     const from = location(parent.anchor);
     const to = location(child.anchor);
-    const key = [from, to, parent.tag, child.tag, issue.reason].join('|');
-    if (this.findings.has(key)) return;
+    // Anchors are stable in unchanged callers. Distinguish actual host sites
+    // within one invocation before subtracting historical occurrences.
+    const key = [from, to, parent.tag, child.tag, issue.kind].join('|');
+    const relationship = JSON.stringify([parent.site, child.site, parent.tag, child.tag, issue.kind]);
+    const nested = this.calls.filter(site => site.path !== this.file);
+    const id = JSON.stringify([key, relationship, nested]);
+    if (this.findings.has(id)) return;
     const source = (node: Frame) => node.site.path === this.file ? location(node.site)
       : JSON.stringify(node.site.path) + ':' + location(node.site);
     const message = to + ' ' + describe(child.tag) + ' inside <' + parent.tag + '> (' +
       source(parent) + ' -> ' + source(child) + '). ' + issue.reason + ' ' + issue.fix;
-    const relationship = JSON.stringify([parent.site, child.site, parent.tag, child.tag, issue.reason]);
     const indirect = parent.site.path !== this.file && child.site.path !== this.file && parent.anchor === child.anchor;
-    this.findings.set(key, { key, message, relationship, indirect });
+    const fixedTags = !parent.conditionalTag && !child.conditionalTag;
+    this.findings.set(id, { key, message, relationship, indirect, fixedTags, definition: parent.site.path });
   }
 
   private render(value: Value, stack: Frame[], anchor: Site): void {
@@ -97,7 +102,9 @@ export class Renderer {
       } else if (is(value, 'choice')) {
         this.branch(value, v => this.render(v, stack, anchor));
       } else if (is(value, 'list')) {
-        for (const v of value.items) this.render(v, stack, anchor);
+        for (const [i, v] of value.items.entries()) {
+          this.render(guardedItem(value, i, v), stack, anchor);
+        }
       } else if (is(value, 'element') && !this.active.has(value)) {
         this.active.add(value);
         this.element(value, value.tag, stack, value.site.path === this.file ? value.site : anchor);
@@ -116,14 +123,26 @@ export class Renderer {
       return;
     }
     if (is(target, 'function')) {
-      // Without inputs a dependency can only contribute a relationship to an
-      // enclosing host. Its own markup gets checked at its definition.
-      const independent = el.site.path === this.file && target.scope.path !== this.file &&
-        !el.props.fields.size && !el.props.spread;
-      if (independent && !stack.length) return;
-      if (independent) this.independent.add(anchor);
+      // Only an imported, parameterless function at a root has no input or
+      // enclosing host to check beyond its own definition. An empty JSX
+      // attribute list alone is insufficient because defaults can add markup.
+      if (!stack.length && el.site.path === this.file && target.scope.path !== this.file &&
+          !target.scope.parent && !target.node.params.length && target.node.type !== 'ClassMethod') return;
+      this.calls.push(el.site);
       this.render(this.interpreter.invoke(target, [el.props]), stack, anchor);
-      if (independent) this.independent.delete(anchor);
+      this.calls.pop();
+      return;
+    }
+    // Follow the same condition as the host and children. In particular,
+    // href={flag ? '/a' : '/b'} is interactive on both paths.
+    for (const [key, value] of el.props.fields) {
+      if (!is(value, 'choice') || key === 'children') continue;
+      if (!hostProps.has(key.toLowerCase()) && key !== 'asChild' && key !== 'legacyBehavior') continue;
+      this.branch(value, selected => {
+        const fields = new Map(el.props.fields);
+        fields.set(key, selected);
+        this.element({ ...el, props: { ...el.props, fields } }, target, stack, anchor);
+      });
       return;
     }
     const tag = is(target, 'library')
@@ -142,11 +161,11 @@ export class Renderer {
       // Unknown wrappers may move or discard children. Never connect ancestry through one.
       this.render(children, [], anchor);
     } else if (/^[a-z][\w-]*$/.test(tag)) {
-      const frame = { tag, site: el.site, dynamic: el.dynamic, anchor, attrs: attributes(el.props, true), spread: el.props.spread };
+      const frame = {
+        tag, site: el.site, anchor, conditionalTag: is(el.tag, 'choice'),
+        attrs: attributes(el.props, true), spread: el.props.spread,
+      };
       this.inspect(stack, frame);
-      // A div imposes no restrictions on deeper descendants. Once its
-      // immediate child is known, an independent subtree has no further effect.
-      if (this.independent.has(anchor) && stack.every(parent => parent.tag === 'div')) return;
       if (tag !== 'svg' && tag !== 'math') this.render(children, [...stack, frame], anchor);
     }
   }

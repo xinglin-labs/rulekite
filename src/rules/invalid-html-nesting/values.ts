@@ -2,10 +2,22 @@ import type * as t from '@babel/types';
 
 // Values describe syntax, never objects or executable functions from the consumer.
 export type Scalar = string | number | boolean | null | undefined;
-export interface Unknown { kind: 'unknown'; inverse?: Unknown; fields?: Map<string, Unknown> }
+export interface Unknown {
+  kind: 'unknown';
+  inverse?: Unknown;
+  fields?: Map<string, Unknown>;
+  comparison?: { binding: Unknown; literal: Scalar };
+  logical?: { test: Unknown; yes: Unknown | boolean; no: Unknown | boolean };
+}
 export interface Choice { kind: 'choice'; test: Unknown; yes: Value; no: Value; truth?: boolean | Unknown }
 export interface Props { kind: 'object'; fields: Map<string, Value>; spread: boolean }
-export interface List { kind: 'list'; items: Value[] }
+export interface List {
+  kind: 'list';
+  items: Value[];
+  // A callback over an unknown collection describes possible rows, not a count.
+  length?: Unknown;
+  conditions?: Unknown[][];
+}
 export interface Library { kind: 'library'; source: string; name: string }
 export interface Namespace { kind: 'namespace'; file: string }
 export interface Closure {
@@ -14,7 +26,7 @@ export interface Closure {
   scope: Scope;
 }
 export interface Site { path: string; line: number; column: number }
-export interface Element { dynamic?: boolean; kind: 'element'; tag: Value; props: Props; site: Site }
+export interface Element { kind: 'element'; tag: Value; props: Props; site: Site }
 export type Value = Scalar | Unknown | Choice | Props | List | Library | Namespace | Closure | Element;
 
 export function is<K extends Exclude<Value, Scalar>['kind']>(
@@ -32,6 +44,30 @@ export function symbolFor(base: Unknown, name: string) {
   const fields = base.fields ??= new Map();
   if (!fields.has(name)) fields.set(name, unknown());
   return fields.get(name)!;
+}
+
+export function equality(binding: Unknown, literal: Scalar) {
+  const test = symbolFor(binding, 'equals:' + typeof literal + ':' + String(literal));
+  test.comparison = { binding, literal };
+  return test;
+}
+
+// A binding cannot have two distinct literal values on the same path.
+export function knownBranch(branches: ReadonlyMap<Unknown, boolean>, test: Unknown): boolean | undefined {
+  const known = branches.get(test);
+  if (known !== undefined || !branches.size) return known;
+  const expected = test.comparison;
+  if (expected) {
+    const positive = branches.get(expected.binding);
+    if (positive !== undefined && positive !== Boolean(expected.literal)) return false;
+  }
+  if (!expected && !test.fields) return;
+  for (const [other, matches] of branches) {
+    if (!matches || !other.comparison) continue;
+    const { binding, literal } = other.comparison;
+    if (binding === test) return Boolean(literal);
+    if (binding === expected?.binding) return literal === expected.literal;
+  }
 }
 
 export function inverse(test: Unknown): Unknown {
@@ -65,10 +101,19 @@ export function truth(value: Value): boolean | Unknown {
   if (is(value, 'unknown')) return value;
   if (is(value, 'choice')) {
     if (value.truth !== undefined) return value.truth;
-    const yes = truth(value.yes);
-    const no = truth(value.no);
-    value.truth = yes === no ? yes : yes === true && no === false ? value.test :
-      yes === false && no === true ? inverse(value.test) : unknown();
+    const yes = value.yes === value.test ? true : truth(value.yes);
+    const no = value.no === value.test ? false : truth(value.no);
+    if (yes === no) value.truth = yes;
+    else if (yes === true && no === false) value.truth = value.test;
+    else if (yes === false && no === true) value.truth = inverse(value.test);
+    else {
+      value.truth = unknown();
+      // For AND/OR, only one path needs the next condition. Keep the
+      // short-circuit path instead of inventing an unrelated boolean.
+      if (typeof yes === 'boolean' || typeof no === 'boolean') {
+        value.truth.logical = { test: value.test, yes, no };
+      }
+    }
     return value.truth;
   }
   return Boolean(value);
@@ -77,6 +122,10 @@ export function truth(value: Value): boolean | Unknown {
 export function choose(test: boolean | Unknown, yes: Value, no: Value): Value {
   if (typeof test === 'boolean') return test ? yes : no;
   if (test.inverse) return choose(test.inverse, no, yes);
+  if (test.logical && yes !== no) {
+    const branch = test.logical;
+    return choose(branch.test, choose(branch.yes, yes, no), choose(branch.no, yes, no));
+  }
   return yes === no ? yes : { kind: 'choice', test, yes, no };
 }
 
@@ -84,10 +133,36 @@ export function list(items: Value[]): List {
   return { kind: 'list', items };
 }
 
+export function guardedItem(source: List, index: number, value: Value): Value {
+  const conditions = source.conditions?.[index];
+  if (conditions) for (const test of conditions) value = choose(test, value, null);
+  return source.length ? choose(source.length, value, null) : value;
+}
+
 export type Read = () => Value;
 export class Scope {
-  private readonly names = new Map<string, Read>();
-  constructor(readonly path: string, readonly parent?: Scope) {}
+  private captured?: Scope;
+  writes?: Set<string>;
+
+  constructor(
+    readonly path: string, readonly parent?: Scope,
+    private names = new Map<string, Read>(), readonly live: Scope = this,
+  ) {}
+
+  // Initializers may be evaluated lazily, but they read their declaration's
+  // bindings. Share the table until a write. Closures still observe live names.
+  capture() {
+    return this.captured ??= new Scope(this.path, this.parent, this.names, this.live);
+  }
+
+  assign(name: string, value: Value) {
+    if (this.captured) {
+      this.names = new Map(this.names);
+      this.captured = undefined;
+    }
+    if (!this.names.has(name)) (this.writes ??= new Set()).add(name);
+    this.set(name, value);
+  }
 
   child() {
     return new Scope(this.path, this);
@@ -136,8 +211,9 @@ export function keyOf(node: t.Node | null | undefined): string | undefined {
 }
 
 export function eachChild(node: t.Node, fn: (child: t.Node) => void) {
-  for (const [name, value] of Object.entries(node)) {
+  for (const name in node) {
     if (name === 'loc' || name === 'extra' || name.endsWith('Comments')) continue;
+    const value: unknown = node[name as keyof typeof node];
     if (Array.isArray(value)) {
       for (const item of value) if (item && typeof item.type === 'string') fn(item);
     } else if (value && typeof value === 'object' && 'type' in value) {

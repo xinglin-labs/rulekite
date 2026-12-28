@@ -1,10 +1,11 @@
 import type * as t from '@babel/types';
 import { evaluateBlock, parameters, type Evaluate } from './bindings.js';
+import { arrayCall } from './collections.js';
 import type { ModuleGraph } from './graph.js';
 import { jsx } from './jsx.js';
-import { Modules } from './modules.js';
+import { isElementFactory, Modules } from './modules.js';
 import {
-  choose, field, inverse, is, keyOf, lazy, list, merge, props, Scope, site, symbolFor, truth, unknown,
+  choose, equality, field, guardedItem, inverse, is, keyOf, lazy, list, merge, props, Scope, site, symbolFor, truth, unknown,
   type Closure, type List, type Value,
 } from './values.js';
 
@@ -17,7 +18,7 @@ function binary(op: string, left: Value, right: Value): Value {
     const base = is(left, 'unknown') ? left : right;
     const literal = base === left ? right : left;
     if (is(base, 'unknown') && (literal === null || typeof literal !== 'object')) {
-      const test = symbolFor(base, 'equals:' + typeof literal + ':' + String(literal));
+      const test = equality(base, literal);
       return op === '===' ? test : inverse(test);
     }
   }
@@ -58,7 +59,7 @@ export class Interpreter {
       const local = parameters(fn.node, args, fn.scope, this.evaluate);
       const body = fn.node.body;
       return body.type === 'BlockStatement'
-        ? evaluateBlock(body.body, local, this.evaluate)
+        ? evaluateBlock(body.body, local, this.evaluate).value
         : this.evaluate(body, local);
     } finally {
       this.calls.delete(fn.node);
@@ -71,38 +72,16 @@ export class Interpreter {
     if (is(obj, 'unknown')) return symbolFor(obj, 'key:' + key);
     if (is(obj, 'object')) return field(obj, key);
     if (is(obj, 'list')) {
-      if (key === 'length') return obj.items.length;
-      if (/^[0-9]+$/.test(key)) return obj.items[Number(key)];
+      if (key === 'length') return obj.length ?? obj.items.length;
+      if (/^[0-9]+$/.test(key)) {
+        const index = Number(key);
+        if (obj.length && index >= obj.items.length) return unknown();
+        return guardedItem(obj, index, obj.items[index]);
+      }
     }
     if (is(obj, 'namespace')) return this.modules.exported(obj.file, key);
     if (is(obj, 'library')) return { ...obj, name: obj.name ? obj.name + '.' + key : key };
     return unknown();
-  }
-
-  private arrayCall(input: Value, name: string, args: Value[]): Value {
-    if (is(input, 'choice') && --this.remaining > 0) {
-      return choose(input.test, this.arrayCall(input.yes, name, args), this.arrayCall(input.no, name, args));
-    }
-    if (name === 'slice' && is(input, 'list') && args.every(n => typeof n === 'number')) {
-      return list(input.items.slice(...args as number[]));
-    }
-    const callback = args[0];
-    if (!is(callback, 'function') || !['map', 'flatMap', 'filter'].includes(name)) return unknown();
-    if (!is(input, 'list') && !is(input, 'unknown')) return unknown();
-    const source = is(input, 'list') ? input.items : [unknown()];
-    const result: Value[] = [];
-    for (const [i, item] of source.entries()) {
-      const output = this.invoke(callback, [item, is(input, 'list') ? i : unknown(), input]);
-      if (name === 'filter') {
-        const keep = truth(output);
-        if (keep !== false) result.push(item);
-      } else if (name === 'flatMap' && is(output, 'list')) result.push(...output.items);
-      else result.push(output);
-      if (this.remaining < 0 || result.length > 512) return unknown();
-    }
-    // An unknown collection is a possible source of rows, never evidence of its length.
-    if (is(input, 'unknown') && name === 'filter' && result.length) return unknown();
-    return list(result);
   }
 
   private call(node: t.CallExpression | t.OptionalCallExpression, scope: Scope): Value {
@@ -115,10 +94,16 @@ export class Interpreter {
     if ((callee.type === 'MemberExpression' || callee.type === 'OptionalMemberExpression') && !callee.computed) {
       const base = this.evaluate(callee.object, scope);
       const key = keyOf(callee.property)!;
-      if (['map', 'flatMap', 'filter', 'slice'].includes(key)) return this.arrayCall(base, key, argumentsOf());
+      if (['map', 'flatMap', 'filter', 'slice'].includes(key)) {
+        return arrayCall(base, key, argumentsOf(), (fn, args) => this.invoke(fn, args), () => --this.remaining > 0);
+      }
       fn = this.member(base, key);
     } else fn = this.evaluate(callee, scope);
     if (!is(fn, 'function') && !is(fn, 'choice') && !is(fn, 'library')) return unknown();
+    // Opaque package calls cannot produce an inferred element. The root
+    // visitor still inspects any JSX passed in their arguments independently.
+    if (is(fn, 'library') && !['react', 'react-dom', 'next/dynamic', 'react/jsx-runtime', 'react/jsx-dev-runtime']
+      .includes(fn.source)) return unknown();
     const args = argumentsOf();
     const execute = (value: Value): Value => {
       if (--this.remaining < 0) return unknown();
@@ -142,8 +127,7 @@ export class Interpreter {
         data.fields.set('children', args[0]);
         return { kind: 'element', tag: value, props: data, site: site(scope.path, node) };
       }
-      if ((value.source === 'react' && name === 'createElement') ||
-        (/^react\/jsx(-dev)?-runtime$/.test(value.source) && ['jsx', 'jsxs', 'jsxDEV'].includes(name))) {
+      if (isElementFactory(value.source, name)) {
         const data = props();
         merge(data, args[1]);
         if (name === 'createElement' && args.length > 2) data.fields.set('children', list(args.slice(2)));
@@ -186,11 +170,11 @@ export class Interpreter {
       case 'FunctionExpression':
       case 'FunctionDeclaration':
       case 'ArrowFunctionExpression':
-      case 'ObjectMethod': return { kind: 'function', node, scope };
+      case 'ObjectMethod': return { kind: 'function', node, scope: scope.live };
       case 'ClassExpression':
       case 'ClassDeclaration': {
         const method = node.body.body.find(m => m.type === 'ClassMethod' && keyOf(m.key) === 'render');
-        if (method?.type === 'ClassMethod') return { kind: 'function', node: method, scope };
+        if (method?.type === 'ClassMethod') return { kind: 'function', node: method, scope: scope.live };
         return unknown();
       }
       case 'ArrayExpression': {
@@ -199,7 +183,12 @@ export class Interpreter {
           if (item?.type === 'SpreadElement') {
             const spread = read(item.argument);
             if (!is(spread, 'list')) return unknown();
-            result.items.push(...spread.items);
+            if (spread.length) result.length = unknown();
+            for (const [i, value] of spread.items.entries()) {
+              const guards = spread.conditions?.[i];
+              if (guards) (result.conditions ??= [])[result.items.length] = guards;
+              result.items.push(value);
+            }
           } else result.items.push(this.evaluate(item, scope));
           if (result.items.length > 512) return unknown();
         }
@@ -257,7 +246,7 @@ export class Interpreter {
           const and = node.operator === '&&';
           const test = truth(left);
           if (typeof test === 'boolean') return test === and ? right() : left;
-          return and ? choose(test, right(), null) : choose(test, null, right());
+          return and ? choose(test, right(), null) : choose(test, left, right());
         };
         return combine(read(node.left));
       }

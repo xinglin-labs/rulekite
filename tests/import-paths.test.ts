@@ -67,6 +67,39 @@ describe('literal module references', () => {
     expect(moduleReferences(parseScript('ui.tsx', source))).toEqual([]);
   });
 
+  it.each([
+    "function f(require) { return require('./local') }",
+    "function f({load: require}) { return () => require('./local') }",
+    "const f = ([require]) => require('./local')",
+    "const f = function require() { return require('./local') }",
+    "function f() { if (ok) { var require = lookup } return require('./local') }",
+    "function f() { return require('./local'); function require() {} }",
+    "const f = { run(require) { return require('./local') } }",
+    "class Test { run(require) { return require('./local') } }",
+    "try {} catch (require) { require('./local') }",
+    "for (const require of callbacks) { require('./local') }",
+    "{ const {require = loader} = options; require('./local') }",
+    "{ const load = () => require('./local'); let require = lookup }",
+  ])('skips calls shadowed by %s without affecting a sibling', source => {
+    const program = parseScript('view.ts', source + "; require('./real');");
+    expect(moduleReferences(program).map(ref => ref.value)).toEqual(['./real']);
+  });
+
+  it('recognizes imported runtime bindings and preserves ordinary module references', () => {
+    const source = "import { lookup as require } from './utils'; require('./local'); import('./real');";
+    expect(moduleReferences(parseScript('a.ts', source)).map(ref => ref.value)).toEqual(['./utils', './real']);
+  });
+
+  it.each([
+    "import { createRequire as load } from 'node:module'; const require = load(import.meta.url);",
+    "import * as mod from 'module'; const require = mod.createRequire(import.meta.url);",
+    "declare const require: NodeRequire;",
+    "import type { require } from './types';",
+  ])('retains CommonJS lookups with %s', declaration => {
+    const program = parseScript('module.ts', declaration + " require('./real');");
+    expect(moduleReferences(program).map(ref => ref.value)).toContain('./real');
+  });
+
   it('supports CommonJS top-level return and static template strings', () => {
     const refs = moduleReferences(parseScript('x.cjs', 'if (skip) return; require(`./Widget`);'));
     expect(refs.map(ref => ref.value)).toEqual(['./Widget']);

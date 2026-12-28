@@ -277,7 +277,9 @@ pnpm run check:package
 node dist/cli.mjs check --staged
 ```
 
-The test command builds the CLI and runs unit tests and Git integration tests in temporary repositories. Run `pnpm run build` to rebuild the CLI and both installation entry points. Run `pnpm run check:package 10.12.4 12.29.0` to test the tarball with extra consumer versions. The checks use a temporary loopback registry and real Git commits with native hooks and Husky 9.1.7. CI exercises the package on Linux, macOS and Windows.
+The test command builds the CLI and runs unit tests and Git integration tests in temporary repositories. Run `pnpm run build` to rebuild the CLI and both installation entry points. Run `pnpm run check:package 10.12.4 12.29.0` to test the tarball with extra consumer versions. The checks use a temporary loopback registry and real Git commits with native hooks and Husky 9.1.7.
+
+GitHub Actions runs the full Linux, macOS and Windows test matrix on pushes to `main` and pull requests targeting `main`. Pushing a release tag does not start another run.
 
 ## License
 

@@ -3,8 +3,6 @@
 [![CI](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/xinglin-labs/rulekite/blob/main/LICENSE)
 
-> This README describes the development version on `main`. The published [rulekite@0.4.0](https://www.npmjs.com/package/rulekite/v/0.4.0) checks file length only and uses different configuration. Follow the [0.4.0 setup guide](https://github.com/xinglin-labs/rulekite/blob/v0.4.0/README.md) when installing that version.
-
 RuleKite runs five checks before a commit. The defaults block source files over **500 physical lines**, new or renamed directories containing uppercase letters or spaces, incorrect path casing in asset references or module imports, and invalid HTML nesting in React web components. It checks the exact content Git will commit, even when you stage only part of a file. Intent-to-add placeholders (`git add -N`) are excluded from staged settings and lookup targets.
 
 ```text
@@ -16,6 +14,8 @@ Commit blocked.
 ```
 
 ## Quick start
+
+Upgrading from 0.4.0? [Migrate your configuration](#migrating-from-packagejson) before upgrading the dependency.
 
 Use Node.js 22.18+ and a standard `node_modules` layout. Run this once at the Git root containing `package.json`.
 
@@ -246,7 +246,11 @@ Stage configuration changes with `git add rulekite.jsonc`. The staged check read
 
 ### Migrating from package.json
 
-Move the top-level `rulekite.exclude` array to `files.exclude` and `rulekite.autoInstall` to `hooks.autoInstall` in `rulekite.jsonc`. Remove the top-level `rulekite` field from `package.json`, keep the dependency and installation scripts, and stage both files together. RuleKite reports old settings without rewriting them. Automatic hook installation skips invalid or legacy configuration.
+Version 0.5.0 enables all five checks by default. Version 0.4.0 only checks file length and cannot read `rulekite.jsonc`.
+
+1. If you have a top-level `rulekite` field in `package.json`, move `rulekite.exclude` to `files.exclude` and `rulekite.autoInstall` to `hooks.autoInstall` in `rulekite.jsonc`. Remove the old field and keep your hook installation scripts. RuleKite reports legacy settings without rewriting them.
+2. Upgrade the dependency with your package manager, for example `pnpm add -D rulekite@0.5.0`. Run `pnpm exec rulekite doctor` to verify the installation.
+3. Stage the updated manifest, lockfile and any new configuration together. Run `pnpm exec rulekite check --staged` before committing.
 
 ## Exit codes
 

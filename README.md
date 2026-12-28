@@ -191,16 +191,16 @@ RuleKite checks the Git index for either of these markers at each project root, 
 - `next.config.js`, `next.config.mjs`, `next.config.ts` or `next.config.mts`. RuleKite checks the filename without running the config.
 - A `package.json` that lists `next` in `dependencies`, `devDependencies`, `peerDependencies` or `optionalDependencies`.
 
-An `app/` or `pages/` directory alone does not qualify.
+The nearest enclosing `package.json` or supported Next.js config sets the project boundary. An `app/` or `pages/` directory alone does not qualify. For example, if `app/demo/package.json` declares only Vue and `app/demo/` has no Next.js config, the outer Next.js project cannot exempt `app/demo/app/[userId]/`.
 
 | Router | Directory names that may contain uppercase letters |
 | --- | --- |
-| App Router (`app/`, `src/app/`) | Dynamic segments such as `[userId]`, `[...filePath]` and `[[...mdxPath]]`, route groups with a single pair of parentheses such as `(Account)`, private folders such as `_Internal` and parallel slots such as `@userPanel` |
+| App Router (`app/`, `src/app/`) | Dynamic segments such as `[userId]`, `[...filePath]` and `[[...mdxPath]]`, route groups such as `(Account)` and `(Store(US))`, private folders such as `_Internal` and parallel slots such as `@userPanel` |
 | Pages Router (`pages/`, `src/pages/`) | Only the three dynamic segment forms above |
 
 In the App Router, RuleKite checks the target after `(.)`, `(..)`, `(..)(..)` or `(...)`. Both `(.)[userId]` and `(.)user-profile` pass. The static target in `(.)UserProfile` still fails.
 
-Each exception applies to one directory name. Spaces always fail, even in `[user Id]`. With `packages/web/next.config.ts` staged, `packages/web/src/app/@photoModal/(.)[photoId]/BadFolder/` reports only `BadFolder`. A sibling project needs its own marker. If you place another project inside a route tree, the outer router can still grant exceptions to its directories.
+Each exception applies to one directory name. Spaces always fail, even in `[user Id]`. With `packages/web/next.config.ts` staged, `packages/web/src/app/@photoModal/(.)[photoId]/BadFolder/` reports only `BadFolder`. A sibling project needs its own marker.
 
 ## Configuration
 

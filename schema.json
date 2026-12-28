@@ -82,7 +82,7 @@
         },
         "lowercase-directories": {
           "type": "object",
-          "description": "Rejects uppercase letters and spaces in new or renamed directory names.",
+          "description": "Rejects spaces and uppercase letters in new or renamed directories. Recognized Next.js route segments may contain uppercase letters.",
           "additionalProperties": false,
           "properties": {
             "level": { "$ref": "#/definitions/level" },

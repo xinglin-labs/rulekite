@@ -22,9 +22,10 @@ export function useStagedRepo() {
     git('update-index', '--add', '--cacheinfo', mode + ',' + oid.trim() + ',' + path);
   }
 
-  function check() {
+  function check(traceFile?: string) {
     const result = spawnSync(process.execPath, [bin, 'check', '--staged'], {
-      cwd: join(cwd, 'src'), env, encoding: 'utf8',
+      cwd: join(cwd, 'src'), encoding: 'utf8',
+      env: traceFile ? { ...env, GIT_TRACE2_EVENT: traceFile } : env,
     });
     if (result.error) throw result.error;
     return { status: result.status, output: result.stdout + result.stderr };

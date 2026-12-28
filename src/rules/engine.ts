@@ -4,7 +4,7 @@ import { report } from '../reporter.js';
 import { assetPathCase } from './asset-path-case/index.js';
 import { importPathCase } from './import-path-case/index.js';
 import { invalidHtmlNesting, StagedScripts } from './invalid-html-nesting/index.js';
-import { lowercaseDirectories } from './lowercase-directories.js';
+import { lowercaseDirectories, projectMarkerPatterns } from './lowercase-directories.js';
 import { maxFileLines } from './max-file-lines.js';
 import { createPathContext } from './path-case/references.js';
 
@@ -92,7 +92,7 @@ export function runRules(
 export function checkStaged(): number {
   const changes = stagedChanges();
   const { entries: staged, omitted } = changes;
-  const { manifest, config } = stagedSettings(omitted);
+  const { manifest, config, markers } = stagedSettings(omitted, projectMarkerPatterns(staged));
   if (manifest !== undefined) assertNoLegacyConfig(manifest);
   const settings = readConfig(config);
   const directories = settings.rules['lowercase-directories'];
@@ -121,7 +121,7 @@ export function checkStaged(): number {
   }
   if (directories.level !== 'off') {
     const { directoryPaths, ...group } = lowercaseDirectories(
-      staged, exclusionsFor(settings, directories), headDirectories, files, manifest,
+      staged, exclusionsFor(settings, directories), headDirectories, markers, manifest,
     );
     result.directoryPaths = directoryPaths;
     if (group.findings.length) result.violations.push({ ...group, level: directories.level });

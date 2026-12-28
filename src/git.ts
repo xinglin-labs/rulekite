@@ -20,20 +20,25 @@ function git(args: string[], input?: string, maxBuffer = 128 * 1024 * 1024): Buf
   }
 }
 
-export function stagedSettings(omitted: ReadonlySet<string>) {
+export function stagedSettings(omitted: ReadonlySet<string>, markerPatterns: readonly string[] = []) {
   const raw = git([
     'ls-files', '--stage', '--full-name', '-z', '--',
-    ':(top,literal)package.json', configPathspec,
+    ':(top,literal)package.json', configPathspec, ...markerPatterns,
   ]).toString();
   const entries: Entry[] = [];
+  const markers: Entry[] = [];
   for (const record of raw.split('\0')) {
     if (!record) continue;
     const name = record.slice(record.indexOf('\t') + 1);
     if (omitted.has(name)) continue;
     assertConfigName(name);
-    const match = /^100(?:644|755) ([a-f0-9]+) 0\t(package\.json|rulekite\.jsonc)$/.exec(record);
+    const match = /^100(?:644|755) ([a-f0-9]+) 0\t/.exec(record);
+    if (name !== 'package.json' && name !== 'rulekite.jsonc') {
+      if (match) markers.push({ oid: match[1]!, path: name });
+      continue;
+    }
     if (!match) throw new Error('Expected regular, resolved package.json and rulekite.jsonc files in the Git index.');
-    entries.push({ oid: match[1]!, path: match[2]! });
+    entries.push({ oid: match[1]!, path: name });
   }
   const settings: { manifest?: string; config?: string } = {};
   for (const { path, source } of readBlobs(entries)) {
@@ -41,7 +46,7 @@ export function stagedSettings(omitted: ReadonlySet<string>) {
     if (path === 'package.json') settings.manifest = text;
     else settings.config = text;
   }
-  return settings;
+  return { ...settings, markers };
 }
 
 export interface StagedEntry extends Entry {

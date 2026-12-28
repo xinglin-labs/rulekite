@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { useStagedRepo } from './staged-repo.js';
 
@@ -145,6 +145,65 @@ describe('lowercase-directories staged checks', () => {
     expect(result.status).toBe(1);
     for (const name of bad) expect(result.output).toContain(JSON.stringify('site/src/pages/' + name) + ':');
     expect(result.output.match(/contains /g)).toHaveLength(bad.length);
+  });
+
+  it('checks exempt routes with one targeted settings lookup and no HEAD tree scan', () => {
+    stage('package.json', '{"dependencies":{"next":"16"}}');
+    stage('site/next.config.ts');
+    git('commit', '-qm', 'Set up route roots');
+    stage('src/app/[userId]/a.txt');
+    stage('src/pages/[postId]/a.txt');
+    stage('site/app/(Store(US))/a.txt');
+    const trace = path('trace.jsonl');
+    expect(check(trace).status).toBe(0);
+    const commands = readFileSync(trace, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+      .filter(event => event.event === 'start').map(event => event.argv as string[]);
+    const lookups = commands.filter(args => args.includes('ls-files'));
+    expect(lookups).toHaveLength(1);
+    expect(lookups[0]).not.toContain(':/');
+    expect(commands.some(args => args.includes('ls-tree') || args.includes('rev-list'))).toBe(false);
+  });
+
+  it('stops at a nested package even when an outer App Router recognizes the same name', () => {
+    stage('package.json', '{"dependencies":{"next":"16"}}');
+    stage('app/playground/package.json', '{"dependencies":{"vue":"3"}}');
+    stage('app/portal/package.json', '{"dependencies":{"next":"16"}}');
+    git('commit', '-qm', 'Existing projects inside the route tree');
+
+    stage('app/playground/app/[userId]/index.ts');
+    stage('app/portal/pages/@UserCard/index.tsx');
+    stage('app/portal/src/pages/[orgId]/index.tsx');
+    stage('app/portal/src/app/@userCard/page.tsx');
+    stage('app/portal/widgets/_Private/index.tsx');
+    stage('app/blog/pages/@UserCard/page.tsx');
+    const result = check();
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('"app/playground/app/[userId]":');
+    expect(result.output).toContain('"app/portal/pages/@UserCard":');
+    expect(result.output).toContain('"app/portal/widgets/_Private":');
+    expect(result.output.match(/contains uppercase/g)).toHaveLength(3);
+  });
+
+  it('uses staged boundaries when a child project is added and removed', () => {
+    stage('next.config.ts');
+    stage('src/app/site/app/[userId]/page.tsx');
+    stage('src/app/site/package.json', '{"dependencies":{"vue":"3"}}');
+    mkdirSync(path('src/app/site'), { recursive: true });
+    writeFileSync(path('src/app/site/package.json'), '{"dependencies":{"next":"16"}}');
+    expect(check()).toMatchObject({ status: 1, output: expect.stringContaining('"src/app/site/app/[userId]":') });
+    git('update-index', '--force-remove', 'src/app/site/package.json');
+    expect(check().status).toBe(0);
+  });
+
+  it('uses the inner router when only a Next.js config identifies the nested project', () => {
+    stage('next.config.mjs');
+    stage('app/sub/next.config.ts');
+    stage('app/sub/src/pages/@UserCard/index.tsx');
+    stage('app/sub/src/app/(Store(US))/page.tsx');
+    const result = check();
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('"app/sub/src/pages/@UserCard":');
+    expect(result.output).not.toContain('(Store(US))');
   });
 
   it('recognizes the nested Lensmor app without exempting its ordinary directories', () => {

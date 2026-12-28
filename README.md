@@ -3,7 +3,7 @@
 [![CI](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/xinglin-labs/rulekite/blob/main/LICENSE)
 
-RuleKite checks staged file length, directory names and capitalization in local asset and module references. By default, it blocks commits when a source file exceeds **500 physical lines**, a new or renamed directory contains uppercase letters or spaces, or a reference differs in case from its path in Git. It checks the exact content Git will commit, even when you stage only part of a file. Intent-to-add placeholders (`git add -N`) are excluded from staged settings and lookup targets.
+RuleKite runs five checks before a commit. The defaults block source files over **500 physical lines**, new or renamed directories containing uppercase letters or spaces, incorrect path casing in asset references or module imports, and invalid HTML nesting in React web components. It checks the exact content Git will commit, even when you stage only part of a file. Intent-to-add placeholders (`git add -N`) are excluded from staged settings and lookup targets.
 
 ```text
 RuleKite [error] max-file-lines: exceeded the 500-line limit.
@@ -82,7 +82,7 @@ CI, production, archives without Git metadata and `RULEKITE=0` skip native setup
 
 `max-file-lines` and `asset-path-case` check `.ts`, `.tsx`, `.js`, `.jsx`, `.css` and `.scss` files, including tests and configuration scripts. See [import-path-case](#import-path-case) for its JavaScript and TypeScript file types.
 
-The three rules that read file contents skip source files that match these conventions. [lowercase-directories](#lowercase-directories) uses only the path exclusions.
+The rules that read file contents skip source files that match these conventions. [lowercase-directories](#lowercase-directories) uses only the path exclusions.
 
 | Kind | Recognized names or markers |
 | --- | --- |
@@ -139,6 +139,34 @@ The rule scans staged `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts` and `
 
 Relative paths resolve from the importing file. Configure aliases explicitly for other local prefixes. Any exact match passes. If several files match only when ignoring case, the report lists all candidates. Missing modules are skipped. Renaming a module alone does not trigger a search through unchanged files for old references.
 
+## invalid-html-nesting
+
+Invalid HTML can change the DOM during parsing, cause hydration errors or make controls difficult to use. RuleKite checks the structure even in client-only components and conditional branches. It does not need to start the app, execute project code or prove that a user can reach a particular screen.
+
+For example, this trigger creates two buttons.
+
+```tsx
+import * as Dialog from '@radix-ui/react-dialog';
+
+function EditButton() {
+  return <button type="button">Edit</button>;
+}
+
+// Invalid
+<Dialog.Trigger><EditButton /></Dialog.Trigger>
+
+// Valid
+<Dialog.Trigger asChild><button type="button">Edit</button></Dialog.Trigger>
+```
+
+The check covers parent and ancestor constraints, including nested interactive controls, forms and links, block elements in paragraphs, invalid list and table children, and children of void elements. Use one interactive element, move a block outside its paragraph or add the missing table row group. Findings include a line, a column, the relevant elements and a suggested fix.
+
+- RuleKite infers React web usage from staged JavaScript, TypeScript, JSX, package metadata and local JS/TS settings. Shared JSX without a manifest stays eligible. Explicit native-only targets and recognized alternative JSX runtimes are skipped.
+- Added, renamed and modified web files must pass in full. RuleKite follows direct and transitive imports, including re-exports, and compares unchanged callers against `HEAD`. Only newly introduced relationships in those callers block the commit. Changes to module resolution can also trigger a check.
+- Static analysis follows local components, fragments, props, simple branches, helpers, arrays, list callbacks and React element factories. It recognizes selected Next.js and Radix UI components by import, including common `asChild` and portal patterns. It reads local `paths`, `baseUrl` and workspace package exports independently of the path-case rules.
+- Unknown wrappers break the inferred ancestor chain. Dynamic import paths, ambiguous module targets, opaque library internals, complex data flow, unsupported syntax and very deep or recursive trees can hide violations. This check does not validate arbitrary HTML strings, required children or sibling order.
+- No cross-run cache or additional project dependencies are needed. Changing a widely used component can take longer because every affected caller is considered. The rule accepts `level` and `exclude` with no rule-specific options. Excluded files are omitted from this analysis, including module resolution.
+
 ## lowercase-directories
 
 New or renamed directory names cannot contain uppercase letters or spaces. Names such as `user-profile`, `user_profile`, `api-v2` and `2026` all pass. Rename `UserProfile` or `user profile` to `user-profile` and update any references. The rule ignores file names such as `UserProfile.tsx`.
@@ -179,6 +207,9 @@ Use an optional `rulekite.jsonc` at the Git root. The [bundled schema](./schema.
         "aliases": { "@": "src/" }
       }
     },
+    "invalid-html-nesting": {
+      "level": "error"
+    },
     "lowercase-directories": {
       "exclude": ["fixtures/"]
     }
@@ -189,7 +220,7 @@ Use an optional `rulekite.jsonc` at the Git root. The [bundled schema](./schema.
 - `level` defaults to `"error"` (block the commit). Set it to `"warn"` to report and allow the commit or `"off"` to skip the check.
 - `options.max` accepts a positive integer. The default is `500`. Files exactly at the limit pass.
 - `asset-path-case.options.publicDir` selects one directory relative to the Git root. It defaults to `public`.
-- `asset-path-case` and `import-path-case` each have their own `options.aliases` mapping from full prefixes to repository-relative directories. The longest matching prefix wins. RuleKite does not read aliases from `tsconfig.json`, `jsconfig.json` or build settings.
+- `asset-path-case` and `import-path-case` each have their own `options.aliases` mapping from full prefixes to repository-relative directories. The longest matching prefix wins. These two path rules do not read aliases from `tsconfig.json`, `jsconfig.json` or build settings.
 - `asset-path-case.options.extensions` replaces the default list. Use `[".svg"]` for SVG alone, or include `"..."` to keep the defaults. Extensions are selected case-insensitively. Defaults cover images and icons (`png jpg jpeg gif svg webp avif ico bmp`), fonts (`woff woff2 ttf otf eot`), video (`mp4 webm ogv mov`) and audio (`mp3 wav ogg m4a aac flac`).
 - `files.exclude` applies to all rules. A rule's own `exclude` adds paths for that rule alone. Both lists extend the built-in exclusions.
 - Keep any `hooks.autoInstall` setting created by `init`. This setting controls native hook installation.

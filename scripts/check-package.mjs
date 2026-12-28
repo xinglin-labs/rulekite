@@ -36,6 +36,10 @@ async function run(command, args, { input = '', status = 0, ...options } = {}) {
 async function checkStagedFile(lines, status, pattern) {
   writeFileSync(join(cwd, 'example.ts'), '// line\n'.repeat(lines));
   await run('git', ['add', 'example.ts']);
+  await checkIndex(status, pattern);
+}
+
+async function checkIndex(status, pattern) {
   const bin = process.platform === 'win32' ? 'rulekite' : './node_modules/.bin/rulekite';
   const { output } = await run(bin, ['check', '--staged'], {
     status, env: { ...env, PATH: join(cwd, 'node_modules/.bin') + delimiter + env.PATH },
@@ -83,6 +87,9 @@ try {
   await run('git', ['add', 'rulekite.jsonc']);
   writeFileSync(config, '{}');
   await checkStagedFile(3, 0, /RuleKite \[warn\] max-file-lines[\s\S]*3 lines \(\+2\)/);
+  writeFileSync(join(cwd, 'card.tsx'), 'export default <button><button /></button>;');
+  await run('git', ['add', 'card.tsx']);
+  await checkIndex(1, /RuleKite \[error\] invalid-html-nesting[\s\S]*<button> inside <button>/);
   console.log('Verified ' + pkg.id + ' contents, installation and staged checks.');
   await checkManagers(run, cwd, env, pkg.filename);
   await withRegistry(join(cwd, pkg.filename), manifest, async registry => {

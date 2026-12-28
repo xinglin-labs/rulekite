@@ -3,6 +3,7 @@ import { headDirectories, indexedPaths, readBlobs, stagedChanges, stagedSettings
 import { report } from '../reporter.js';
 import { assetPathCase } from './asset-path-case/index.js';
 import { importPathCase } from './import-path-case/index.js';
+import { invalidHtmlNesting } from './invalid-html-nesting/index.js';
 import { lowercaseDirectories } from './lowercase-directories.js';
 import { maxFileLines } from './max-file-lines.js';
 import { createPathContext } from './path-case/references.js';
@@ -87,17 +88,26 @@ export function runRules(
 }
 
 export function checkStaged(): number {
-  const { entries: staged, omitted } = stagedChanges();
+  const changes = stagedChanges();
+  const { entries: staged, omitted } = changes;
   const { manifest, config } = stagedSettings(omitted);
   if (manifest !== undefined) assertNoLegacyConfig(manifest);
   const settings = readConfig(config);
   const rules = enabledFileRules(settings, () => indexedPaths(omitted));
   const directories = settings.rules['lowercase-directories'];
-  if (!rules.length && directories.level === 'off') return report({ checked: 0, violations: [] });
+  const nesting = settings.rules['invalid-html-nesting'];
+  if (!rules.length && directories.level === 'off' && nesting.level === 'off') return report({ checked: 0, violations: [] });
 
   // Directory checks use the staged paths, including files no content rule reads.
   const entries = staged.filter(entry => rules.some(rule => rule.matches(entry.path)));
   const result = runRules(readBlobs(entries), rules);
+  if (nesting.level !== 'off') {
+    const html = invalidHtmlNesting(changes, nesting.level, exclusionsFor(settings, nesting));
+    if (html) {
+      for (const path of html.checked) if (!rules.some(rule => rule.matches(path))) result.checked++;
+      if (html.rule.findings.length) result.violations.push(html.rule);
+    }
+  }
   if (directories.level !== 'off') {
     const { directoryPaths, ...group } = lowercaseDirectories(
       staged, exclusionsFor(settings, directories), headDirectories,

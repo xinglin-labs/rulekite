@@ -163,7 +163,7 @@ export function readConfig(source?: string) {
   if (autoInstall !== undefined && typeof autoInstall !== 'boolean') invalid('hooks.autoInstall must be a boolean.');
   const files = section(config.files, 'files', ['exclude']);
   const rules = section(config.rules, 'rules', [
-    'max-file-lines', 'asset-path-case', 'import-path-case', 'lowercase-directories',
+    'max-file-lines', 'asset-path-case', 'import-path-case', 'invalid-html-nesting', 'lowercase-directories',
   ]);
   const lines = ruleSettings(rules, 'max-file-lines', ['max']);
   const { max = 500 } = lines.options;
@@ -180,6 +180,7 @@ export function readConfig(source?: string) {
       'max-file-lines': { ...lines, options: { max } },
       'asset-path-case': { ...assets, options: assetOptions(assets.options) },
       'import-path-case': { ...imports, options: { aliases } },
+      'invalid-html-nesting': ruleSettings(rules, 'invalid-html-nesting', []),
       'lowercase-directories': ruleSettings(rules, 'lowercase-directories', []),
     },
   };

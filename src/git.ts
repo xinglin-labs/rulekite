@@ -56,16 +56,21 @@ export function stagedChanges() {
   const raw = git([...diff, '--ita-invisible-in-index', '--raw', '--no-abbrev', '--diff-filter=AMTD', '--']);
   const decode = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   const entries: StagedEntry[] = [];
+  const previous: Entry[] = [];
   let offset = 0;
   while (offset < raw.length) {
     const headerEnd = raw.indexOf(0, offset);
     const pathEnd = raw.indexOf(0, headerEnd + 1);
-    const [, mode, , oid, status] = raw.toString('ascii', offset, headerEnd).split(' ');
+    const [oldMode, mode, oldOid, oid, status] = raw.toString('ascii', offset, headerEnd).split(' ');
     if (!mode || !oid || !status || headerEnd < 0 || pathEnd <= headerEnd + 1) {
       throw new Error('Unexpected git diff output.');
     }
     const bytes = raw.subarray(headerEnd + 1, pathEnd);
     offset = pathEnd + 1;
+    // Preserve the old side, including deletions, to reconstruct HEAD for caller checks.
+    if ((oldMode === ':100644' || oldMode === ':100755') && oldOid) {
+      previous.push({ path: bytes.toString('utf8'), oid: oldOid });
+    }
     // A tracked path re-added with -N is a deletion. Deleted names never need
     // source checks, so tolerate legacy encodings just as ls-files does.
     if (status === 'D') {
@@ -76,7 +81,7 @@ export function stagedChanges() {
     if (status === 'A') omitted.delete(path);
     if (mode === '100644' || mode === '100755') entries.push({ path, oid, added: status === 'A' });
   }
-  return { entries, omitted };
+  return { entries, omitted, previous };
 }
 
 export function headDirectories(): Set<string> {
@@ -87,10 +92,10 @@ export function headDirectories(): Set<string> {
   return new Set(paths.toString('utf8').split('\0').filter(Boolean));
 }
 
-export function* readBlobs(entries: Entry[]) {
+export function* readBlobs(entries: Entry[], batchSize = 64) {
   // Use object IDs so paths with spaces, colons or newlines stay out of the protocol.
-  for (let start = 0; start < entries.length; start += 64) {
-    const batch = entries.slice(start, start + 64);
+  for (let start = 0; start < entries.length; start += batchSize) {
+    const batch = entries.slice(start, start + batchSize);
     const input = batch.map(entry => entry.oid).join('\n') + '\n';
     const data = git(['cat-file', '--batch'], input);
     let offset = 0;
@@ -109,13 +114,17 @@ export function* readBlobs(entries: Entry[]) {
   }
 }
 
-// Include unchanged and excluded targets. Only their indexed names are needed.
-export function* indexedPaths(omitted: ReadonlySet<string>): Iterable<string> {
+export function* indexedFiles(omitted: ReadonlySet<string>): Iterable<Entry> {
   const data = git(['ls-files', '--stage', '--full-name', '-z', '--', ':/']);
   for (const entry of data.toString('utf8').split('\0')) {
-    const header = /^100(?:644|755) [a-f0-9]+ 0\t/.exec(entry);
+    const header = /^100(?:644|755) ([a-f0-9]+) 0\t/.exec(entry);
     if (!header) continue;
     const path = entry.slice(header[0].length);
-    if (!omitted.has(path)) yield path;
+    if (!omitted.has(path)) yield { path, oid: header[1]! };
   }
+}
+
+// Include unchanged and excluded targets. Only their indexed names are needed.
+export function* indexedPaths(omitted: ReadonlySet<string>): Iterable<string> {
+  for (const { path } of indexedFiles(omitted)) yield path;
 }

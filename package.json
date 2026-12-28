@@ -1,7 +1,7 @@
 {
   "name": "rulekite",
   "version": "0.4.0",
-  "description": "Check file length, directory names and the casing of local asset and module paths before committing.",
+  "description": "Check file length, directory names, path casing and React HTML nesting before committing.",
   "license": "MIT",
   "author": "xing-lin (https://github.com/xing-lin)",
   "homepage": "https://github.com/xinglin-labs/rulekite#readme",
@@ -61,6 +61,7 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
+    "@babel/types": "7.29.20",
     "@types/node": "22.20.8",
     "@types/picomatch": "4.0.3",
     "tsdown": "0.23.11",

@@ -70,6 +70,16 @@
             }
           }
         },
+        "invalid-html-nesting": {
+          "type": "object",
+          "description": "Checks HTML nesting in React web output and new violations in unchanged callers.",
+          "additionalProperties": false,
+          "properties": {
+            "level": { "$ref": "#/definitions/level" },
+            "exclude": { "$ref": "#/definitions/exclude" },
+            "options": { "type": "object", "additionalProperties": false }
+          }
+        },
         "lowercase-directories": {
           "type": "object",
           "description": "Rejects uppercase letters and spaces in new or renamed directory names.",

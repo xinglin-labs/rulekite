@@ -3,7 +3,7 @@
 [![CI](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/xinglin-labs/rulekite/blob/main/LICENSE)
 
-RuleKite checks staged file length and capitalization in local asset paths. By default, it blocks commits when a file exceeds **500 physical lines** or a reference differs in case from its path in Git. It checks the exact content Git will commit, even when you stage only part of a file.
+RuleKite checks staged file length and capitalization in local asset and module paths. By default, it blocks commits when a file exceeds **500 physical lines** or a reference differs in case from its path in Git. It checks the exact content Git will commit, even when you stage only part of a file.
 
 ```text
 RuleKite [error] max-file-lines: exceeded the 500-line limit.
@@ -78,9 +78,9 @@ CI, production, archives without Git metadata and `RULEKITE=0` skip native setup
 
 ### Default scope
 
-RuleKite checks `.ts`, `.tsx`, `.js`, `.jsx`, `.css` and `.scss` files, including tests and configuration scripts. Other extensions such as Markdown, JSON, snapshots and lockfiles fall outside this list.
+`max-file-lines` and `asset-path-case` check `.ts`, `.tsx`, `.js`, `.jsx`, `.css` and `.scss` files, including tests and configuration scripts. See [import-path-case](#import-path-case) for its JavaScript and TypeScript file types.
 
-These conventions identify files to skip:
+All three rules skip source files that match these conventions.
 
 | Kind | Recognized names or markers |
 | --- | --- |
@@ -111,13 +111,34 @@ Commit blocked.
 
 URL lookups ignore queries and fragments and decode percent escapes once per segment. Suggestions preserve URL encoding, queries and fragments. An exact match wins. If there are several case-insensitive matches and no exact match, the report lists every candidate. Missing files are skipped.
 
-RuleKite checks complete literal values where they are declared, including fixture data. It skips comments, external URLs, dynamic imports, interpolated or concatenated paths, ambiguous relative JSX URLs and unsafe URL escapes. It does not evaluate project code, load build settings, inspect Tailwind classes or search untouched source files when an asset is renamed.
+`asset-path-case` checks complete literal values where they are declared, including fixture data. It skips comments, external URLs, dynamic imports, interpolated or concatenated paths, ambiguous relative JSX URLs and unsafe URL escapes. It does not evaluate project code, load build settings, inspect Tailwind classes or search untouched source files when an asset is renamed.
 
-A syntax error that prevents parsing blocks the check even at `warn`. To skip a particular source file, add it to `rules.asset-path-case.exclude`. Excluding a source file never removes a lookup target from the Git index.
+## import-path-case
+
+An import can work locally and break a build on a case-sensitive host. RuleKite checks each directory and file name in local module references against the Git index. For example, `import Header from './components/header'` in `src/page.tsx` can produce this diagnostic.
+
+```text
+RuleKite [error] import-path-case: module paths differ in case and may fail on case-sensitive hosts.
+  "src/page.tsx": 1:21 "./components/header" differs from "src/components/Header.tsx" in Git. Use "./components/Header".
+```
+
+| Reference from `src/page.tsx` | Matching file in Git | Resolution |
+| --- | --- | --- |
+| `./components/Header.tsx` | `src/components/Header.tsx` | Explicit file name |
+| `./components/Header` | `src/components/Header.tsx` | Omitted extension |
+| `./components/Card` | `src/components/Card/index.tsx` | Directory entry point |
+| `@/components/Header` | `src/components/Header.tsx` | Configured alias mapping `@` to `src` |
+| `./reporter.js` | `src/reporter.ts` | TypeScript extension substitution |
+
+In TypeScript, the rule also looks for TypeScript source and declaration files corresponding to `.js`, `.mjs` and `.cjs` imports. A suggested fix keeps the runtime extension. For example, `./Reporter.js` becomes `./reporter.js` when the source is `reporter.ts`.
+
+The rule scans staged `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts` and `.cts` files, including TypeScript declarations. It checks ordinary, side-effect and type-only imports, named and wildcard re-exports, dynamic `import()`, TypeScript references such as `typeof import('./Header')`, and CommonJS `require()`. Paths must be literal strings. Variables, concatenation and template interpolation are skipped.
+
+Relative paths resolve from the importing file. Configure aliases explicitly for other local prefixes. Any exact match passes. If several files match only when ignoring case, the report lists all candidates. Missing modules are skipped. Renaming a module alone does not trigger a search through unchanged files for old references.
 
 ## Configuration
 
-Use an optional `rulekite.jsonc` at the Git root. The [bundled schema](./schema.json) provides editor completions. Comments and trailing commas are supported. This example warns above 350 lines, adds exclusions and checks PDF references alongside the default media types.
+Use an optional `rulekite.jsonc` at the Git root. The [bundled schema](./schema.json) provides editor completions. Comments and trailing commas are supported. This example warns above 350 lines, adds exclusions, checks PDF references and maps `@` to `src` for both path rules.
 
 ```jsonc
 {
@@ -139,6 +160,11 @@ Use an optional `rulekite.jsonc` at the Git root. The [bundled schema](./schema.
         "aliases": { "@": "src/", "@assets": "public/assets/" },
         "extensions": ["...", ".pdf"]
       }
+    },
+    "import-path-case": {
+      "options": {
+        "aliases": { "@": "src/" }
+      }
     }
   }
 }
@@ -147,10 +173,12 @@ Use an optional `rulekite.jsonc` at the Git root. The [bundled schema](./schema.
 - `level` defaults to `"error"` (block the commit). Set it to `"warn"` to report and allow the commit or `"off"` to skip the check.
 - `options.max` accepts a positive integer. The default is `500`. Files exactly at the limit pass.
 - `asset-path-case.options.publicDir` selects one directory relative to the Git root. It defaults to `public`.
-- `aliases` maps full prefixes to repository-relative directories. The longest matching prefix wins. No aliases are inferred from project settings.
-- `extensions` replaces the default list. Use `[".svg"]` for SVG alone, or include `"..."` to keep the defaults. Extensions are selected case-insensitively. Defaults cover images and icons (`png jpg jpeg gif svg webp avif ico bmp`), fonts (`woff woff2 ttf otf eot`), video (`mp4 webm ogv mov`) and audio (`mp3 wav ogg m4a aac flac`).
+- Each path rule has its own `options.aliases` mapping from full prefixes to repository-relative directories. The longest matching prefix wins. RuleKite does not read aliases from `tsconfig.json`, `jsconfig.json` or build settings.
+- `asset-path-case.options.extensions` replaces the default list. Use `[".svg"]` for SVG alone, or include `"..."` to keep the defaults. Extensions are selected case-insensitively. Defaults cover images and icons (`png jpg jpeg gif svg webp avif ico bmp`), fonts (`woff woff2 ttf otf eot`), video (`mp4 webm ogv mov`) and audio (`mp3 wav ogg m4a aac flac`).
 - `files.exclude` applies to all rules. A rule's own `exclude` adds paths for that rule alone. Both lists extend the built-in exclusions.
 - Keep any `hooks.autoInstall` setting created by `init`. This setting controls native hook installation.
+
+For both path rules, a syntax error that prevents parsing blocks the check even at `warn`. To skip parsing a source file, exclude it from each applicable path rule or use `files.exclude` to skip all checks for that file. Exclusions leave the file available as a lookup target in the Git index.
 
 Use repository-relative paths with forward slashes. A trailing slash includes the entire directory. Use `*` within one path segment or `**` across directories. Parentheses and square brackets are literal so Next.js route names work as written. Negated patterns and parent directory references are unsupported.
 

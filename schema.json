@@ -43,18 +43,29 @@
                   "default": "public",
                   "allOf": [{ "$ref": "#/definitions/directory" }]
                 },
-                "aliases": {
-                  "type": "object",
-                  "description": "Map explicit import and stylesheet prefixes to directories at the Git root.",
-                  "propertyNames": { "pattern": "^(?![./])(?!.*//)(?!.*\\/\\.{1,2}(?:\\/|$))[^\\s\\\\:?#]+$" },
-                  "additionalProperties": { "$ref": "#/definitions/directory" }
-                },
+                "aliases": { "$ref": "#/definitions/aliases" },
                 "extensions": {
                   "type": "array",
                   "description": "Dot-prefixed asset extensions. Include ... to keep the built-in media types.",
                   "default": ["..."],
                   "items": { "type": "string", "pattern": "^(?:\\.\\.\\.|\\.[a-zA-Z0-9_-]+)$" }
                 }
+              }
+            }
+          }
+        },
+        "import-path-case": {
+          "type": "object",
+          "description": "Compares the case of local module paths with files in the Git index.",
+          "additionalProperties": false,
+          "properties": {
+            "level": { "$ref": "#/definitions/level" },
+            "exclude": { "$ref": "#/definitions/exclude" },
+            "options": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "aliases": { "$ref": "#/definitions/aliases" }
               }
             }
           }
@@ -93,6 +104,12 @@
     "directory": {
       "type": "string",
       "pattern": "^(?!\\s*$)(?!/|[a-zA-Z]:)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\\\u0000]+$"
+    },
+    "aliases": {
+      "type": "object",
+      "description": "Map explicit path prefixes to directories relative to the Git root for this rule.",
+      "propertyNames": { "pattern": "^(?![./])(?!.*//)(?!.*\\/\\.{1,2}(?:\\/|$))[^\\s\\\\:?#]+$" },
+      "additionalProperties": { "$ref": "#/definitions/directory" }
     },
     "exclude": {
       "type": "array",

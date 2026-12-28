@@ -1,10 +1,12 @@
 import { assertNoLegacyConfig, isGenerated, readConfig, type Level } from '../config.js';
-import { readBlobs, stagedFiles, stagedSettings } from '../git.js';
+import { indexedPaths, readBlobs, stagedFiles, stagedSettings } from '../git.js';
 import { report } from '../reporter.js';
 import { assetPathCase } from './asset-path-case/index.js';
+import { importPathCase } from './import-path-case/index.js';
 import { maxFileLines } from './max-file-lines.js';
+import { createPathContext } from './path-case/references.js';
 
-interface SourceFile {
+export interface SourceFile {
   path: string;
   source: Buffer;
 }
@@ -33,13 +35,18 @@ export interface CheckResult {
 
 function enabledRules(config: ReturnType<typeof readConfig>): FileRule[] {
   const active: FileRule[] = [];
+  const context = createPathContext(indexedPaths);
+  const imports = config.rules['import-path-case'];
   const lines = config.rules['max-file-lines'];
   const assets = config.rules['asset-path-case'];
   if (lines.level !== 'off') {
     active.push(maxFileLines(lines.options.max, lines.level, [...config.files.exclude, ...lines.exclude]));
   }
   if (assets.level !== 'off') {
-    active.push(assetPathCase(assets.options, assets.level, [...config.files.exclude, ...assets.exclude]));
+    active.push(assetPathCase(assets.options, assets.level, [...config.files.exclude, ...assets.exclude], context));
+  }
+  if (imports.level !== 'off') {
+    active.push(importPathCase(imports.options.aliases, imports.level, [...config.files.exclude, ...imports.exclude], context));
   }
   return active;
 }

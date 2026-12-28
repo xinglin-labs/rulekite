@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readConfig } from '../src/config.js';
 import { createLookup } from '../src/rules/asset-path-case/paths.js';
-import type { Reference } from '../src/rules/asset-path-case/references.js';
+import type { Reference } from '../src/rules/path-case/references.js';
+import { createPathIndex } from '../src/rules/path-case/paths.js';
 
 function config(options: unknown) {
   return readConfig(JSON.stringify({ rules: { 'asset-path-case': { options } } })).rules['asset-path-case'];
@@ -9,7 +10,7 @@ function config(options: unknown) {
 
 function lookup(paths: string[], options = {}) {
   const read = vi.fn(() => paths);
-  const check = createLookup(config(options).options, read);
+  const check = createLookup(config(options).options, createPathIndex(read));
   function find(value: string, kind: Reference['kind'] = 'url', path = 'src/ui/main.ts') {
     return check(path, { kind, value, line: 2, column: 4 });
   }

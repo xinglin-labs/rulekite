@@ -136,14 +136,17 @@ describe('asset-path-case staged checks', () => {
   it.each([['src/bad.tsx', 'const x = <Broken'], ['src/bad.css', '.class {']])(
     'fails closed on a parse error in %s only when applicable', (path, source) => {
       stage(path, source);
-      stage('rulekite.jsonc', '{"rules":{"asset-path-case":{"level":"warn"}}}');
+      const configure = (asset: object) => stage('rulekite.jsonc', JSON.stringify({
+        rules: { 'asset-path-case': asset, 'import-path-case': { level: 'off' } },
+      }));
+      configure({ level: 'warn' });
       const result = check();
       expect(result.status).toBe(2);
       expect(result.output).toContain('RuleKite: asset-path-case could not parse ' + JSON.stringify(path));
       expect(result.output).toContain('rules.asset-path-case.exclude');
-      stage('rulekite.jsonc', JSON.stringify({ rules: { 'asset-path-case': { exclude: [path] } } }));
+      configure({ exclude: [path] });
       expect(check()).toMatchObject({ status: 0, output: expect.stringContaining('1 staged file') });
-      stage('rulekite.jsonc', '{"rules":{"asset-path-case":{"level":"off"}}}');
+      configure({ level: 'off' });
       expect(check().status).toBe(0);
     },
   );

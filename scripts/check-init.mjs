@@ -145,6 +145,15 @@ export async function checkInit(run, base, manifest, environment, registry, requ
   await git(cwd, ['add', 'demo.ts']);
   assert.match(await git(cwd, [...author, 'commit', '-m', 'Match asset case']), /No violations/);
 
+  writeFileSync(join(cwd, 'Card.tsx'), 'export const Card = 1;\n');
+  writeFileSync(join(cwd, 'demo.ts'), 'export { Card } from "./card";\n');
+  await git(cwd, ['add', 'Card.tsx', 'demo.ts']);
+  writeFileSync(join(cwd, 'demo.ts'), 'export { Card } from "./Card";\n');
+  const wrongImport = await git(cwd, [...author, 'commit', '-m', 'Wrong import case'], { status: 1 });
+  assert.match(wrongImport, /RuleKite \[error\] import-path-case[\s\S]*Use "\.\/Card"/);
+  await git(cwd, ['add', 'demo.ts']);
+  assert.match(await git(cwd, [...author, 'commit', '-m', 'Match import case']), /No violations/);
+
   const annotated = original + '# preserve this comment\n';
   writeFileSync(hook(cwd), annotated);
   await cli(['setup']);

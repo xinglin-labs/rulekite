@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { scriptReferences } from '../src/rules/asset-path-case/scripts.js';
+import { scriptReferences as extract } from '../src/rules/asset-path-case/scripts.js';
+import { parseScript } from '../src/rules/path-case/scripts.js';
+
+function scriptReferences(path: string, source: string) {
+  return extract(parseScript(path, source));
+}
 
 describe('static script asset references', () => {
   it('locates declaration and JSX paths at their first character with one-based positions', () => {

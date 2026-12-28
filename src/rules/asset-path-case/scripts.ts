@@ -1,41 +1,7 @@
-import { createRequire } from 'node:module';
-import type { ParserPlugin, parseExpression } from '@babel/parser';
-import type { Reference } from './references.js';
+import type { Reference } from '../path-case/references.js';
+import { isLiteral, isNode, reference, type Program } from '../path-case/scripts.js';
 
-const require = createRequire(import.meta.url);
-type Literal = Extract<ReturnType<typeof parseExpression>, { type: 'StringLiteral' | 'TemplateLiteral' }>;
-type SyntaxNode = { type: string; [key: string]: unknown };
-
-function isNode(value: unknown): value is SyntaxNode {
-  return typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
-}
-
-function isLiteral(node: SyntaxNode): node is SyntaxNode & Literal {
-  return node.type === 'StringLiteral' || node.type === 'TemplateLiteral';
-}
-
-function reference(node: Literal, kind: 'url' | 'import'): Reference | undefined {
-  const value = node.type === 'StringLiteral' ? node.value :
-    node.expressions.length === 0 ? node.quasis[0]?.value.cooked : undefined;
-  if (!value || !node.loc) return;
-  if (kind === 'url' && (!value.startsWith('/') || value.startsWith('//'))) return;
-  // Babel reports a zero-based column at the opening quote.
-  const { line, column } = node.loc.start;
-  return { kind, value, line, column: column + 2 };
-}
-
-export function scriptReferences(path: string, source: string): Reference[] {
-  const { parse } = require('@babel/parser') as typeof import('@babel/parser');
-  const plugins: ParserPlugin[] = ['decorators-legacy', 'decoratorAutoAccessors', 'deprecatedImportAssert'];
-  if (/\.tsx?$/i.test(path)) plugins.push(['typescript', { dts: /\.d\.ts$/i.test(path) }]);
-  if (!/\.ts$/i.test(path)) plugins.push('jsx');
-  const { program } = parse(source, {
-    sourceType: 'unambiguous',
-    createImportExpressions: true,
-    attachComment: false,
-    plugins,
-  });
-
+export function scriptReferences(program: Program): Reference[] {
   const references: Reference[] = [];
   // Only accept a literal as the complete value of a supported expression.
   // Syntax wrappers preserve that context. Call arguments and object keys do not.

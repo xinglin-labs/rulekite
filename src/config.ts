@@ -96,7 +96,7 @@ function directory(value: unknown, path: string): string {
 
 function assetOptions(options: Record<string, unknown>) {
   const path = 'rules.asset-path-case.options';
-  const { publicDir = 'public', extensions = ['...'], aliases = {} } = options;
+  const { publicDir = 'public', extensions = ['...'], aliases } = options;
   if (!Array.isArray(extensions)) invalid(path + '.extensions must be an array.');
   const suffixes = extensions.flatMap(value => {
     if (value === '...') return defaultExtensions;
@@ -105,6 +105,14 @@ function assetOptions(options: Record<string, unknown>) {
     }
     return value.toLowerCase();
   });
+  return {
+    publicDir: directory(publicDir, path + '.publicDir'),
+    aliases: aliasMappings(path, aliases),
+    extensions: new Set(suffixes),
+  };
+}
+
+function aliasMappings(path: string, aliases: unknown = {}) {
   if (!isObject(aliases)) invalid(path + '.aliases must map aliases to directories.');
   const mappings: Record<string, string> = Object.create(null);
   for (const [name, target] of Object.entries(aliases)) {
@@ -114,7 +122,7 @@ function assetOptions(options: Record<string, unknown>) {
     }
     mappings[key] = directory(target, path + '.aliases.' + name);
   }
-  return { publicDir: directory(publicDir, path + '.publicDir'), aliases: mappings, extensions: new Set(suffixes) };
+  return mappings;
 }
 
 export type AssetOptions = ReturnType<typeof assetOptions>;
@@ -137,12 +145,14 @@ export function readConfig(source?: string) {
   const { autoInstall } = section(config.hooks, 'hooks', ['autoInstall']);
   if (autoInstall !== undefined && typeof autoInstall !== 'boolean') invalid('hooks.autoInstall must be a boolean.');
   const files = section(config.files, 'files', ['exclude']);
-  const rules = section(config.rules, 'rules', ['max-file-lines', 'asset-path-case']);
+  const rules = section(config.rules, 'rules', ['max-file-lines', 'asset-path-case', 'import-path-case']);
   const lines = ruleSettings(rules, 'max-file-lines', ['max']);
   const { max = 500 } = lines.options;
   if (typeof max !== 'number' || !Number.isInteger(max) || max < 1) {
     invalid('rules.max-file-lines.options.max must be a positive integer.');
   }
+  const imports = ruleSettings(rules, 'import-path-case', ['aliases']);
+  const aliases = aliasMappings('rules.import-path-case.options', imports.options.aliases);
   const assets = ruleSettings(rules, 'asset-path-case', ['publicDir', 'aliases', 'extensions']);
   return {
     hooks: { autoInstall },
@@ -150,6 +160,7 @@ export function readConfig(source?: string) {
     rules: {
       'max-file-lines': { ...lines, options: { max } },
       'asset-path-case': { ...assets, options: assetOptions(assets.options) },
+      'import-path-case': { ...imports, options: { aliases } },
     },
   };
 }

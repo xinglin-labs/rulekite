@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import type { Reference } from './references.js';
+import type { Reference } from '../path-case/references.js';
 
 const require = createRequire(import.meta.url);
 

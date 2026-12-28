@@ -40,6 +40,7 @@ it('prints help and reports invalid usage and Git errors', () => {
   expect(help).toMatchObject({ status: 0, output: expect.stringContaining('--staged') });
   expect(help.output).toMatch(/^max-file-lines checks /m);
   expect(help.output).toMatch(/^asset-path-case compares /m);
+  expect(help.output).toMatch(/^import-path-case compares /m);
   expect(run(['check'])).toMatchObject({ status: 2, output: expect.stringContaining('Usage:') });
   expect(run()).toMatchObject({ status: 2, output: expect.stringContaining('Git index') });
 });
@@ -135,7 +136,8 @@ describe('check --staged', () => {
       "files": { "exclude": ["src/legacy/"] },
       "rules": {
         "max-file-lines": { "exclude": ["src/main.ts"] },
-        "asset-path-case": { "exclude": ["src/main.ts"] }
+        "asset-path-case": { "exclude": ["src/main.ts"] },
+        "import-path-case": { "exclude": ["src/main.ts"] }
       },
     }`;
     write('rulekite.jsonc', config);
@@ -171,9 +173,13 @@ describe('check --staged', () => {
 
   it('supports a higher limit, warnings and disabling the rule', () => {
     write('main.ts', 601);
-    const check = (max: number, level: string, assets = 'error') => {
+    const check = (max: number, level: string, paths = 'error') => {
       write('rulekite.jsonc', JSON.stringify({
-        rules: { 'max-file-lines': { level, options: { max } }, 'asset-path-case': { level: assets } },
+        rules: {
+          'max-file-lines': { level, options: { max } },
+          'asset-path-case': { level: paths },
+          'import-path-case': { level: paths },
+        },
       }));
       git('add', '.');
       return run();

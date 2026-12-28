@@ -1,7 +1,7 @@
 {
   "name": "rulekite",
   "version": "0.4.0",
-  "description": "Check staged file length and local asset path casing before committing.",
+  "description": "Check staged file length and the casing of local asset and module paths before committing.",
   "license": "MIT",
   "author": "xing-lin (https://github.com/xing-lin)",
   "homepage": "https://github.com/xinglin-labs/rulekite#readme",

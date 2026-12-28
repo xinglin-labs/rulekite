@@ -3,7 +3,7 @@
 [![CI](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/xinglin-labs/rulekite/blob/main/LICENSE)
 
-RuleKite runs five checks before a commit. The defaults block source files over **500 physical lines**, new or renamed directories containing uppercase letters or spaces, incorrect path casing in asset references or module imports, and invalid HTML nesting in React web components. It checks the exact content Git will commit, even when you stage only part of a file. Intent-to-add placeholders (`git add -N`) are excluded from staged settings and lookup targets.
+RuleKite runs five checks before a commit. The defaults block source files over **500 physical lines**, uppercase letters or spaces in [new or renamed directory names](#lowercase-directories), incorrect path casing in asset references or module imports, and invalid HTML nesting in React web components. It checks the exact content Git will commit, even when you stage only part of a file. Intent-to-add placeholders (`git add -N`) are excluded from staged settings and lookup targets.
 
 ```text
 RuleKite [error] max-file-lines: exceeded the 500-line limit.
@@ -15,15 +15,13 @@ Commit blocked.
 
 ## Quick start
 
-Upgrading from 0.4.0? [Migrate your configuration](#migrating-from-packagejson) before upgrading the dependency.
-
 Use Node.js 22.18+ and a standard `node_modules` layout. Run this once at the Git root containing `package.json`.
 
 ```sh
 pnpm dlx rulekite init
 ```
 
-Review the diff and type **y** to apply it. Press Enter to cancel, or use `pnpm dlx rulekite init --dry-run` to preview the plan. RuleKite adds one development dependency, `rulekite`, and creates a minimal `rulekite.jsonc`. Commit the reviewed configuration and lockfile. If Git ignores the new configuration, `init` warns you. Review the ignore rule or explicitly stage the file with `git add -f rulekite.jsonc`. Fresh clones need the configuration for automatic hook installation.
+Review the diff and type **y** to apply it. Press Enter to cancel, or use `pnpm dlx rulekite init --dry-run` to preview the plan. RuleKite adds one development dependency, `rulekite`, and creates a minimal `rulekite.jsonc`. Commit the reviewed changes to `package.json`, the lockfile and `rulekite.jsonc` together. If Git ignores the new configuration, `init` warns you. Review the ignore rule or explicitly stage the file with `git add -f rulekite.jsonc`. Fresh clones need the configuration for automatic hook installation.
 
 In a fresh clone, install dependencies as usual. For a pnpm project, run
 
@@ -53,8 +51,6 @@ Husky and Lefthook keep their own installers. If you manage hooks yourself, run 
 | `pnpm exec rulekite doctor --fix` | Restore a missing native hook and verify it. Install development dependencies first. |
 
 A repeat install can skip lifecycle scripts. If the hook is missing, run `doctor --fix`. It preserves existing hooks and project files. For a missing Husky or Lefthook dispatcher, run the project's hook installer, then check again with `doctor`.
-
-RuleKite preserves the native hook installed by 0.4.0. That hook cannot dispatch checks when `package.json` is marked with `git add -N`. With that hook, leave the manifest untracked or stage the intended contents.
 
 Git worktrees can share a native hook. It runs the CLI from the checkout where you commit and skips projects that do not declare RuleKite. Make sure your Git client can find Node.js on its PATH.
 
@@ -182,7 +178,7 @@ The check covers parent and ancestor constraints, including nested interactive c
 
 ## lowercase-directories
 
-New or renamed directory names cannot contain uppercase letters or spaces. Names such as `user-profile`, `user_profile`, `api-v2` and `2026` all pass. Rename `UserProfile` or `user profile` to `user-profile` and update any references. The rule ignores file names such as `UserProfile.tsx`.
+Use lowercase letters and no spaces in new or renamed directories. [Next.js route segments](#nextjs-directories) can contain uppercase letters in the cases listed below. Names such as `user-profile`, `user_profile`, `api-v2` and `2026` all pass. Rename `UserProfile` or `user profile` to `user-profile` and update any references. The rule ignores file names such as `UserProfile.tsx`.
 
 RuleKite checks each parent directory that appears in a staged regular file's path and was absent from `HEAD`. On the first commit, all directories are new. Adding a file to an existing `src/UserProfile/` leaves that directory alone. Adding `src/UserProfile/New Tab/icon.svg` flags only `New Tab`.
 
@@ -190,16 +186,21 @@ Files of any type can introduce a directory. Built-in path exclusions, `files.ex
 
 ### Next.js directories
 
-RuleKite uses the same detection for the repository root and nested projects. The project's own root must have a `next.config.js`, `next.config.mjs`, `next.config.ts` or `next.config.mts` file in the Git index, or an indexed `package.json` declaring `next` as a dependency (including dev, peer or optional dependencies). RuleKite never runs the config. An `app/` or `pages/` directory alone does not qualify.
+RuleKite checks the Git index for either of these markers at each project root, including nested projects.
+
+- `next.config.js`, `next.config.mjs`, `next.config.ts` or `next.config.mts`. RuleKite checks the filename without running the config.
+- A `package.json` that lists `next` in `dependencies`, `devDependencies`, `peerDependencies` or `optionalDependencies`.
+
+An `app/` or `pages/` directory alone does not qualify.
 
 | Router | Directory names that may contain uppercase letters |
 | --- | --- |
-| App Router (`app/`, `src/app/`) | Dynamic segments such as `[userId]`, `[...filePath]` and `[[...mdxPath]]`, route groups such as `(Account)`, private folders such as `_Internal` and parallel slots such as `@userPanel` |
+| App Router (`app/`, `src/app/`) | Dynamic segments such as `[userId]`, `[...filePath]` and `[[...mdxPath]]`, route groups with a single pair of parentheses such as `(Account)`, private folders such as `_Internal` and parallel slots such as `@userPanel` |
 | Pages Router (`pages/`, `src/pages/`) | Only the three dynamic segment forms above |
 
 In the App Router, RuleKite checks the target after `(.)`, `(..)`, `(..)(..)` or `(...)`. Both `(.)[userId]` and `(.)user-profile` pass. The static target in `(.)UserProfile` still fails.
 
-Each exception applies to one directory name. Spaces always fail, even in `[user Id]`. With `packages/web/next.config.ts` staged, `packages/web/src/app/@photoModal/(.)[photoId]/BadFolder/` reports only `BadFolder`. The marker does not apply to sibling projects.
+Each exception applies to one directory name. Spaces always fail, even in `[user Id]`. With `packages/web/next.config.ts` staged, `packages/web/src/app/@photoModal/(.)[photoId]/BadFolder/` reports only `BadFolder`. A sibling project needs its own marker. If you place another project inside a route tree, the outer router can still grant exceptions to its directories.
 
 ## Configuration
 
@@ -254,14 +255,6 @@ For `asset-path-case` and `import-path-case`, a syntax error that prevents parsi
 Use repository-relative paths with forward slashes. A trailing slash includes the entire directory. Use `*` within one path segment or `**` across directories. Parentheses and square brackets are literal so Next.js route names work as written. Negated patterns and parent directory references are unsupported.
 
 Stage configuration changes with `git add rulekite.jsonc`. The staged check reads the configuration from the Git index, including a previously committed file that has no new changes. A missing file uses defaults. An invalid file blocks the commit. The `init` and `doctor` commands read values from the working tree and check the filename in both the working tree and the index.
-
-### Migrating from package.json
-
-Version 0.5.0 enables all five checks by default. Version 0.4.0 only checks file length and cannot read `rulekite.jsonc`.
-
-1. If you have a top-level `rulekite` field in `package.json`, move `rulekite.exclude` to `files.exclude` and `rulekite.autoInstall` to `hooks.autoInstall` in `rulekite.jsonc`. Remove the old field and keep your hook installation scripts. RuleKite reports legacy settings without rewriting them.
-2. Upgrade the dependency with your package manager, for example `pnpm add -D rulekite@0.5.0`. Run `pnpm exec rulekite doctor` to verify the installation.
-3. Stage the updated manifest, lockfile and any new configuration together. Run `pnpm exec rulekite check --staged` before committing.
 
 ## Exit codes
 

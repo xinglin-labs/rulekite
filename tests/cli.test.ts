@@ -41,6 +41,7 @@ it('prints help and reports invalid usage and Git errors', () => {
   expect(help.output).toMatch(/^max-file-lines checks /m);
   expect(help.output).toMatch(/^asset-path-case compares /m);
   expect(help.output).toMatch(/^import-path-case compares /m);
+  expect(help.output).toMatch(/^lowercase-directories checks /m);
   expect(run(['check'])).toMatchObject({ status: 2, output: expect.stringContaining('Usage:') });
   expect(run()).toMatchObject({ status: 2, output: expect.stringContaining('Git index') });
 });
@@ -137,7 +138,8 @@ describe('check --staged', () => {
       "rules": {
         "max-file-lines": { "exclude": ["src/main.ts"] },
         "asset-path-case": { "exclude": ["src/main.ts"] },
-        "import-path-case": { "exclude": ["src/main.ts"] }
+        "import-path-case": { "exclude": ["src/main.ts"] },
+        "lowercase-directories": { "exclude": ["src/main.ts"] }
       },
     }`;
     write('rulekite.jsonc', config);

@@ -35,6 +35,7 @@ async function main(): Promise<number> {
     console.log('max-file-lines checks staged source files against a 500-line default limit.');
     console.log('asset-path-case compares local asset references with paths in the Git index.');
     console.log('import-path-case compares local module imports with paths in the Git index.');
+    console.log('lowercase-directories checks new and renamed directory names for uppercase letters and spaces.');
     console.log('Configure rules and exclusions in rulekite.jsonc at the Git root.');
     console.log('Use init --auto-install to migrate a previous setup or opt into automatic installation on older pnpm.');
     console.log('Preview and confirm project changes with init. Use doctor --fix to restore a missing native hook.');

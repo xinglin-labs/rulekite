@@ -71,6 +71,7 @@ describe('asset-path-case staged checks', () => {
     stage('rulekite.jsonc', JSON.stringify({
       files: { exclude: ['static/', 'assets/', 'src/ignored.ts'] },
       rules: {
+        'lowercase-directories': { exclude: ['src/Fonts/'] },
         'asset-path-case': {
           level: 'warn',
           options: { publicDir: 'static', aliases: { '@': 'assets' }, extensions: ['...', '.pdf'] },

@@ -1,8 +1,9 @@
 import { assertNoLegacyConfig, isGenerated, readConfig, type Level } from '../config.js';
-import { indexedPaths, readBlobs, stagedFiles, stagedSettings } from '../git.js';
+import { headDirectories, indexedPaths, readBlobs, stagedFiles, stagedSettings } from '../git.js';
 import { report } from '../reporter.js';
 import { assetPathCase } from './asset-path-case/index.js';
 import { importPathCase } from './import-path-case/index.js';
+import { lowercaseDirectories } from './lowercase-directories.js';
 import { maxFileLines } from './max-file-lines.js';
 import { createPathContext } from './path-case/references.js';
 
@@ -30,10 +31,11 @@ interface Finding {
 
 export interface CheckResult {
   checked: number;
+  directoryPaths?: number;
   violations: (RuleInfo & { findings: Finding[] })[];
 }
 
-function enabledRules(config: ReturnType<typeof readConfig>): FileRule[] {
+function enabledFileRules(config: ReturnType<typeof readConfig>): FileRule[] {
   const active: FileRule[] = [];
   const context = createPathContext(indexedPaths);
   const imports = config.rules['import-path-case'];
@@ -52,7 +54,7 @@ function enabledRules(config: ReturnType<typeof readConfig>): FileRule[] {
 }
 
 export function runRules(
-  files: Iterable<SourceFile>, active: readonly FileRule[] = enabledRules(readConfig()),
+  files: Iterable<SourceFile>, active: readonly FileRule[] = enabledFileRules(readConfig()),
 ): CheckResult {
   const groups = active.map(rule => ({
     rule,
@@ -81,9 +83,21 @@ export function runRules(
 export function checkStaged(): number {
   const { manifest, config } = stagedSettings();
   if (manifest !== undefined) assertNoLegacyConfig(manifest);
-  const rules = enabledRules(readConfig(config));
-  // Skip excluded files before loading their staged contents.
-  if (!rules.length) return report({ checked: 0, violations: [] });
-  const entries = stagedFiles().filter(entry => rules.some(rule => rule.matches(entry.path)));
-  return report(runRules(readBlobs(entries), rules));
+  const settings = readConfig(config);
+  const rules = enabledFileRules(settings);
+  const directories = settings.rules['lowercase-directories'];
+  if (!rules.length && directories.level === 'off') return report({ checked: 0, violations: [] });
+
+  const staged = stagedFiles();
+  // Directory checks use the staged paths, including files no content rule reads.
+  const entries = staged.filter(entry => rules.some(rule => rule.matches(entry.path)));
+  const result = runRules(readBlobs(entries), rules);
+  if (directories.level !== 'off') {
+    const { directoryPaths, ...group } = lowercaseDirectories(
+      staged, [...settings.files.exclude, ...directories.exclude], headDirectories,
+    );
+    result.directoryPaths = directoryPaths;
+    if (group.findings.length) result.violations.push({ ...group, level: directories.level });
+  }
+  return report(result);
 }

@@ -40,7 +40,11 @@ export function stagedSettings() {
   return settings;
 }
 
-export function stagedFiles(): Entry[] {
+export interface StagedEntry extends Entry {
+  added: boolean;
+}
+
+export function stagedFiles(): StagedEntry[] {
   // Disabling rename detection turns a rename into a deletion and an addition.
   // The addition carries the destination path and its complete staged content.
   const raw = git([
@@ -48,14 +52,22 @@ export function stagedFiles(): Entry[] {
     '--no-relative', '--diff-filter=AMT', '-z', '--',
   ]);
   const fields = new TextDecoder('utf-8', { fatal: true }).decode(raw).split('\0');
-  const entries: Entry[] = [];
+  const entries: StagedEntry[] = [];
   for (let i = 0; i < fields.length - 1; i += 2) {
-    const [, mode, , oid] = fields[i]!.split(' ');
+    const [, mode, , oid, status] = fields[i]!.split(' ');
     const path = fields[i + 1];
-    if (!mode || !oid || !path) throw new Error('Unexpected git diff output.');
-    if (mode === '100644' || mode === '100755') entries.push({ path, oid });
+    if (!mode || !oid || !status || !path) throw new Error('Unexpected git diff output.');
+    if (mode === '100644' || mode === '100755') entries.push({ path, oid, added: status === 'A' });
   }
   return entries;
+}
+
+export function headDirectories(): Set<string> {
+  // An unborn branch has no tree. Resolve HEAD explicitly so other Git errors still fail the check.
+  const head = git(['rev-list', '--no-walk', '--ignore-missing', 'HEAD', '--']).toString().trim();
+  if (!head) return new Set();
+  const paths = git(['ls-tree', '-r', '-d', '-z', '--full-tree', '--name-only', head]);
+  return new Set(paths.toString('utf8').split('\0').filter(Boolean));
 }
 
 export function* readBlobs(entries: Entry[]) {

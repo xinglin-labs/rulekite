@@ -145,7 +145,9 @@ export function readConfig(source?: string) {
   const { autoInstall } = section(config.hooks, 'hooks', ['autoInstall']);
   if (autoInstall !== undefined && typeof autoInstall !== 'boolean') invalid('hooks.autoInstall must be a boolean.');
   const files = section(config.files, 'files', ['exclude']);
-  const rules = section(config.rules, 'rules', ['max-file-lines', 'asset-path-case', 'import-path-case']);
+  const rules = section(config.rules, 'rules', [
+    'max-file-lines', 'asset-path-case', 'import-path-case', 'lowercase-directories',
+  ]);
   const lines = ruleSettings(rules, 'max-file-lines', ['max']);
   const { max = 500 } = lines.options;
   if (typeof max !== 'number' || !Number.isInteger(max) || max < 1) {
@@ -161,6 +163,7 @@ export function readConfig(source?: string) {
       'max-file-lines': { ...lines, options: { max } },
       'asset-path-case': { ...assets, options: assetOptions(assets.options) },
       'import-path-case': { ...imports, options: { aliases } },
+      'lowercase-directories': ruleSettings(rules, 'lowercase-directories', []),
     },
   };
 }

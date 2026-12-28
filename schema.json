@@ -70,6 +70,19 @@
             }
           }
         },
+        "lowercase-directories": {
+          "type": "object",
+          "description": "Rejects uppercase letters and spaces in new or renamed directory names.",
+          "additionalProperties": false,
+          "properties": {
+            "level": { "$ref": "#/definitions/level" },
+            "exclude": { "$ref": "#/definitions/exclude" },
+            "options": {
+              "type": "object",
+              "additionalProperties": false
+            }
+          }
+        },
         "max-file-lines": {
           "type": "object",
           "description": "Counts physical lines in each staged source file, including comments and blank lines.",

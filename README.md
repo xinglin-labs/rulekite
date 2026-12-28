@@ -3,7 +3,7 @@
 [![CI](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xinglin-labs/rulekite/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/xinglin-labs/rulekite/blob/main/LICENSE)
 
-RuleKite checks staged file length and capitalization in local asset and module paths. By default, it blocks commits when a file exceeds **500 physical lines** or a reference differs in case from its path in Git. It checks the exact content Git will commit, even when you stage only part of a file.
+RuleKite checks staged file length, directory names and capitalization in local asset and module references. By default, it blocks commits when a source file exceeds **500 physical lines**, a new or renamed directory contains uppercase letters or spaces, or a reference differs in case from its path in Git. It checks the exact content Git will commit, even when you stage only part of a file.
 
 ```text
 RuleKite [error] max-file-lines: exceeded the 500-line limit.
@@ -80,7 +80,7 @@ CI, production, archives without Git metadata and `RULEKITE=0` skip native setup
 
 `max-file-lines` and `asset-path-case` check `.ts`, `.tsx`, `.js`, `.jsx`, `.css` and `.scss` files, including tests and configuration scripts. See [import-path-case](#import-path-case) for its JavaScript and TypeScript file types.
 
-All three rules skip source files that match these conventions.
+The three rules that read file contents skip source files that match these conventions. [lowercase-directories](#lowercase-directories) uses only the path exclusions.
 
 | Kind | Recognized names or markers |
 | --- | --- |
@@ -92,7 +92,7 @@ All three rules skip source files that match these conventions.
 
 ## asset-path-case
 
-A reference that works on a case-insensitive laptop can fail after deployment. RuleKite compares the full path, including directory names and the extension, against regular files in the Git index. Mixed-case names and spaces are allowed.
+A reference that works on a case-insensitive laptop can fail after deployment. RuleKite compares the full path, including directory names and the extension, against regular files in the Git index. Asset file names can contain uppercase letters and spaces.
 
 For a tracked file named `public/icons/Logo.svg`, `/icons/Logo.svg` passes. A reference to `/icons/logo.svg` produces a message with a line, column and suggested spelling.
 
@@ -126,7 +126,7 @@ RuleKite [error] import-path-case: module paths differ in case and may fail on c
 | --- | --- | --- |
 | `./components/Header.tsx` | `src/components/Header.tsx` | Explicit file name |
 | `./components/Header` | `src/components/Header.tsx` | Omitted extension |
-| `./components/Card` | `src/components/Card/index.tsx` | Directory entry point |
+| `./components/card` | `src/components/card/index.tsx` | Directory entry point |
 | `@/components/Header` | `src/components/Header.tsx` | Configured alias mapping `@` to `src` |
 | `./reporter.js` | `src/reporter.ts` | TypeScript extension substitution |
 
@@ -136,9 +136,19 @@ The rule scans staged `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts` and `
 
 Relative paths resolve from the importing file. Configure aliases explicitly for other local prefixes. Any exact match passes. If several files match only when ignoring case, the report lists all candidates. Missing modules are skipped. Renaming a module alone does not trigger a search through unchanged files for old references.
 
+## lowercase-directories
+
+New or renamed directory names cannot contain uppercase letters or spaces. Names such as `user-profile`, `user_profile`, `api-v2` and `2026` all pass. Rename `UserProfile` or `user profile` to `user-profile` and update any references. The rule ignores file names such as `UserProfile.tsx`.
+
+RuleKite checks each parent directory that appears in a staged regular file's path and was absent from `HEAD`. On the first commit, all directories are new. Adding a file to an existing `src/UserProfile/` leaves that directory alone. Adding `src/UserProfile/New Tab/icon.svg` flags only `New Tab`.
+
+Files of any type can introduce a directory. Built-in path exclusions, `files.exclude` and `rules.lowercase-directories.exclude` apply. The rule reads paths only, so a file's `@generated` header cannot exempt its directory. There are no rule-specific options.
+
+Under `app/` and `src/app/` at the repository root, the rule exempts Next.js route groups, dynamic segments, catch-all segments, optional catch-all segments and private folders. Examples include `(auth)`, `[listId]`, `[...path]`, `[[...rest]]` and `_components`. The exemption applies only to that segment. A new `src/app/(auth)/UserProfile/` still fails on `UserProfile`.
+
 ## Configuration
 
-Use an optional `rulekite.jsonc` at the Git root. The [bundled schema](./schema.json) provides editor completions. Comments and trailing commas are supported. This example warns above 350 lines, adds exclusions, checks PDF references and maps `@` to `src` for both path rules.
+Use an optional `rulekite.jsonc` at the Git root. The [bundled schema](./schema.json) provides editor completions. Comments and trailing commas are supported. This example warns above 350 lines, adds exclusions, checks PDF references and maps `@` to `src` for both asset and module references.
 
 ```jsonc
 {
@@ -165,6 +175,9 @@ Use an optional `rulekite.jsonc` at the Git root. The [bundled schema](./schema.
       "options": {
         "aliases": { "@": "src/" }
       }
+    },
+    "lowercase-directories": {
+      "exclude": ["fixtures/"]
     }
   }
 }
@@ -173,12 +186,12 @@ Use an optional `rulekite.jsonc` at the Git root. The [bundled schema](./schema.
 - `level` defaults to `"error"` (block the commit). Set it to `"warn"` to report and allow the commit or `"off"` to skip the check.
 - `options.max` accepts a positive integer. The default is `500`. Files exactly at the limit pass.
 - `asset-path-case.options.publicDir` selects one directory relative to the Git root. It defaults to `public`.
-- Each path rule has its own `options.aliases` mapping from full prefixes to repository-relative directories. The longest matching prefix wins. RuleKite does not read aliases from `tsconfig.json`, `jsconfig.json` or build settings.
+- `asset-path-case` and `import-path-case` each have their own `options.aliases` mapping from full prefixes to repository-relative directories. The longest matching prefix wins. RuleKite does not read aliases from `tsconfig.json`, `jsconfig.json` or build settings.
 - `asset-path-case.options.extensions` replaces the default list. Use `[".svg"]` for SVG alone, or include `"..."` to keep the defaults. Extensions are selected case-insensitively. Defaults cover images and icons (`png jpg jpeg gif svg webp avif ico bmp`), fonts (`woff woff2 ttf otf eot`), video (`mp4 webm ogv mov`) and audio (`mp3 wav ogg m4a aac flac`).
 - `files.exclude` applies to all rules. A rule's own `exclude` adds paths for that rule alone. Both lists extend the built-in exclusions.
 - Keep any `hooks.autoInstall` setting created by `init`. This setting controls native hook installation.
 
-For both path rules, a syntax error that prevents parsing blocks the check even at `warn`. To skip parsing a source file, exclude it from each applicable path rule or use `files.exclude` to skip all checks for that file. Exclusions leave the file available as a lookup target in the Git index.
+For `asset-path-case` and `import-path-case`, a syntax error that prevents parsing blocks the check even at `warn`. To skip parsing a source file, exclude it from each applicable reference check or use `files.exclude` to skip all checks for that file. Exclusions leave the file available as a lookup target in the Git index.
 
 Use repository-relative paths with forward slashes. A trailing slash includes the entire directory. Use `*` within one path segment or `**` across directories. Parentheses and square brackets are literal so Next.js route names work as written. Negated patterns and parent directory references are unsupported.
 

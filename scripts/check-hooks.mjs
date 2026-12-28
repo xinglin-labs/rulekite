@@ -22,6 +22,14 @@ export async function checkCommits(git, cwd, managed = false) {
   assert.equal((await git(cwd, ['show', 'HEAD:demo.ts'])).replaceAll('\r\n', '\n'), '// test\n'.repeat(499));
   assert.equal(readFileSync(file, 'utf8'), '// unstaged\n'.repeat(503));
 
+  mkdirSync(join(cwd, 'Bad Folder'));
+  writeFileSync(join(cwd, 'Bad Folder', 'My Logo.svg'), '<svg/>');
+  await git(cwd, ['add', 'Bad Folder']);
+  const invalid = await commit('Add invalid directory', 1);
+  assert.match(invalid, /RuleKite \[error\] lowercase-directories[\s\S]*"Bad Folder":/);
+  await git(cwd, ['mv', 'Bad Folder', 'good_folder']);
+  assert.match(await commit('Fix directory only'), /No violations/);
+
   if (managed) {
     await stage(500);
     writeFileSync(mode, 'reject');
